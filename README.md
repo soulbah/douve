@@ -19,8 +19,8 @@ defense. Use separate host, network and identity controls.
 
 ## Install
 
-If the repository is private, an authenticated GitHub account with access to
-its releases is required. From a trusted checkout:
+From a trusted checkout, use an authenticated GitHub CLI account. For a private
+repository, that account also needs access to its releases:
 
 ```sh
 ./install.sh
@@ -37,6 +37,7 @@ Before a release is available, build from a trusted checkout instead:
 
 ```sh
 go build -trimpath -o bin/douve ./cmd/douve
+export PATH="$PWD/bin:$PATH"
 ./bin/douve --version
 ```
 

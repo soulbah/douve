@@ -6,9 +6,9 @@ External isolation and access controls remain necessary.
 
 ## Install
 
-For a private repository, access to releases requires GitHub CLI (`gh`)
-authenticated as an account with repository read access. Installation also
-requires Python 3.11 or newer and network access to GitHub.
+Installation requires an authenticated GitHub CLI (`gh`), Python 3.11 or newer,
+and network access to GitHub. For a private repository, the GitHub account
+also needs repository read access.
 Obtain `install.sh` from a trusted checkout; do not pipe an unreviewed download
 to a shell. The installer uses the latest published release by default:
 
