@@ -72,6 +72,8 @@ Reconnect your client. It should list only `get_service_logs` for this connectio
 
 Douve is distributed under the [MIT License](LICENSE). Dependencies have their own licenses and notices, included in the release archives.
 
+See [CONTRIBUTING.md](CONTRIBUTING.md) to contribute.
+
 ## Acknowledgments
 
 Douve uses [Betterleaks](https://github.com/betterleaks/betterleaks) for secret detection. Special thanks to its maintainers and contributors.
