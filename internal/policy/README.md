@@ -60,6 +60,10 @@ working directory. Other rule features are rejected. The rules are compiled
 as an additive Betterleaks scanner; the embedded defaults remain enabled, and
 the same configured replacement is used by both scanners.
 
+Optional business-field projections, masking and pseudonymization are
+documented in [privacy.md](../../docs/privacy.md), including the dedicated
+host-supplied key and their fail-closed limitations.
+
 The policy loader accepts up to 64 MiB per request or response frame, depth
 256, and 256 concurrent calls. The assembled proxy validates compatibility
 before launch: response size is capped by the sanitizer at 16 MiB, request

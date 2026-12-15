@@ -50,6 +50,7 @@ type secretSet struct {
 	prepared bool
 	short    []string
 	replacer *strings.Replacer
+	business *businessValues
 }
 
 var (
@@ -354,6 +355,12 @@ func (s *Sanitizer) collectStringSecrets(input string, secrets *secretSet) error
 }
 
 func (s *Sanitizer) findAssignments(input string) ([]assignment, error) {
+	return s.findAssignmentsFor(input, func(key string) bool {
+		return s.isSensitiveField(key) || s.isSensitiveURLField(key)
+	})
+}
+
+func (s *Sanitizer) findAssignmentsFor(input string, selected func(string) bool) ([]assignment, error) {
 	result := make([]assignment, 0)
 	totalMatches := 0
 	lineStart := 0
@@ -383,8 +390,7 @@ func (s *Sanitizer) findAssignments(input string) ([]assignment, error) {
 			if key == "" {
 				return nil, ErrRejected
 			}
-			sensitive := s.isSensitiveField(key) || s.isSensitiveURLField(key)
-			if !sensitive {
+			if !selected(key) {
 				continue
 			}
 			valueStart := match[1]
