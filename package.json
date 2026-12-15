@@ -1,0 +1,16 @@
+{
+  "name": "douve-release",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20.8.1"
+  },
+  "scripts": {
+    "test": "node --test scripts/*.test.mjs"
+  },
+  "devDependencies": {
+    "@semantic-release/commit-analyzer": "13.0.1",
+    "@semantic-release/release-notes-generator": "14.1.1",
+    "conventional-changelog-conventionalcommits": "9.3.1"
+  }
+}

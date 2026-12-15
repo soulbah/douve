@@ -1,9 +1,14 @@
 import hashlib
 import importlib.util
+import io
+import os
 from pathlib import Path
+import platform
 import re
+import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from urllib.parse import unquote, urlsplit
@@ -27,23 +32,43 @@ class DistributionTests(unittest.TestCase):
                     resolved = (path.parent / unquote(target.path)).resolve()
                     self.assertIn(resolved, files, f"{path.relative_to(ROOT)}: {link}")
 
-    def test_formula_hashes_and_rejects_overwrite(self):
+    def test_installer_verifies_archive_before_replacing_binary(self):
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)
-            for target in ("darwin_arm64", "linux_amd64", "linux_arm64"):
-                (directory / f"douve_1.2.3_{target}.tar.gz").write_bytes(target.encode())
-            output = directory / "douve.rb"
-            command = [sys.executable, str(ROOT / "scripts/homebrew-formula.py"),
-                       "--version", "1.2.3", "--archives", str(directory),
-                       "--base-url", "https://example.com/releases", "--output", str(output)]
-            subprocess.run(command, check=True)
-            formula = output.read_text()
-            for target in ("darwin_arm64", "linux_amd64", "linux_arm64"):
-                self.assertIn(hashlib.sha256(target.encode()).hexdigest(), formula)
-                self.assertIn(f"https://example.com/releases/douve_1.2.3_{target}.tar.gz", formula)
-            result = subprocess.run(command, capture_output=True)
+            machine = platform.machine().lower()
+            targets = {("Darwin", "arm64"): "darwin_arm64", ("Linux", "x86_64"): "linux_amd64",
+                       ("Linux", "aarch64"): "linux_arm64", ("Linux", "arm64"): "linux_arm64"}
+            target = targets[(platform.system(), machine)]
+            archive = directory / f"douve_2026.1215.1_{target}.tar.gz"
+            with tarfile.open(archive, "w:gz") as tar:
+                data = b"synthetic executable"
+                info = tarfile.TarInfo("douve")
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+            sums = directory / "SHA256SUMS"
+            sums.write_text(f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}\n")
+            gh = directory / "gh"
+            gh.write_text("""#!/bin/sh
+set -eu
+if [ "$2" = view ]; then echo v2026.1215.1; exit; fi
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = --dir ]; then shift; dest=$1; fi
+  shift
+done
+cp "$FIXTURES"/SHA256SUMS "$FIXTURES"/douve_*.tar.gz "$dest"/
+""")
+            gh.chmod(0o755)
+            env = dict(os.environ, PATH=f"{directory}{os.pathsep}{os.environ['PATH']}", FIXTURES=str(directory))
+            prefix = directory / "prefix"
+            command = ["sh", str(ROOT / "install.sh"), "--prefix", str(prefix)]
+            subprocess.run(command, env=env, check=True, capture_output=True)
+            binary = prefix / "bin/douve"
+            self.assertEqual(binary.read_bytes(), data)
+            self.assertTrue((prefix / "share/douve" / archive.name).exists())
+            archive.write_bytes(b"tampered")
+            result = subprocess.run(command + ["--version", "v2026.1215.1"], env=env, capture_output=True)
             self.assertNotEqual(result.returncode, 0)
-            self.assertEqual(formula, output.read_text())
+            self.assertEqual(binary.read_bytes(), data)
 
     def test_rejects_invalid_package_version(self):
         result = subprocess.run(
@@ -51,6 +76,35 @@ class DistributionTests(unittest.TestCase):
              "--output", "/unused"], capture_output=True,
         )
         self.assertNotEqual(result.returncode, 0)
+
+    @unittest.skipUnless(os.environ.get("DOUVE_TEST_ARCHIVES"), "real archives not supplied")
+    def test_installs_real_packaged_archive(self):
+        source = Path(os.environ["DOUVE_TEST_ARCHIVES"])
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            for path in source.iterdir():
+                shutil.copyfile(path, directory / path.name)
+            gh = directory / "gh"
+            gh.write_text("""#!/bin/sh
+set -eu
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = --dir ]; then shift; dest=$1; fi
+  shift
+done
+cp "$FIXTURES"/SHA256SUMS "$FIXTURES"/douve_*.tar.gz "$dest"/
+""")
+            gh.chmod(0o755)
+            env = dict(os.environ, PATH=f"{directory}{os.pathsep}{os.environ['PATH']}", FIXTURES=str(directory))
+            prefix = directory / "prefix"
+            command = ["sh", str(ROOT / "install.sh"), "--version", "v2026.1215.1", "--prefix", str(prefix)]
+            subprocess.run(command, env=env, check=True, capture_output=True)
+            binary = prefix / "bin/douve"
+            self.assertEqual(subprocess.check_output([binary, "--version"], text=True).strip(), "douve 2026.1215.1")
+            original = binary.read_bytes()
+            for archive in directory.glob("douve_*.tar.gz"):
+                archive.write_bytes(b"tampered")
+            self.assertNotEqual(subprocess.run(command, env=env, capture_output=True).returncode, 0)
+            self.assertEqual(binary.read_bytes(), original)
 
 
 if __name__ == "__main__":

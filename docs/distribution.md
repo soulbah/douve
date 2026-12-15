@@ -4,73 +4,89 @@ Douve runs as a standalone binary on macOS ARM64 and Linux AMD64/ARM64.
 The host provides the upstream MCP server and its credentials separately.
 External isolation and access controls remain necessary.
 
+## Install
+
+For a private repository, access to releases requires GitHub CLI (`gh`)
+authenticated as an account with repository read access. Installation also
+requires Python 3.11 or newer and network access to GitHub.
+Obtain `install.sh` from a trusted checkout; do not pipe an unreviewed download
+to a shell. The installer uses the latest published release by default:
+
+```sh
+./install.sh
+./install.sh --version v2026.1215.1 --prefix "$HOME/.local"
+```
+
+The installer checks `SHA256SUMS`, installs `bin/douve` atomically under the
+prefix, and keeps the selected archive with its documentation and notices in
+`share/douve`. It does not invoke sudo. Ensure the prefix's `bin` is on `PATH`.
+The checksums and archives come from the same GitHub release: this detects
+accidental corruption but does not independently authenticate their origin.
+Verify provenance and checksums through a trusted channel when required.
+
 ## Build archives
 
 Use Go 1.27.5, Python 3 and the checked-in `go.mod` and `go.sum`. From a
 reviewed checkout, with a clean output directory outside the repository:
 
 ```sh
-python3 scripts/package.py --version 1.2.3 --output /tmp/douve-1.2.3
+python3 scripts/package.py --version 2026.1215.1 --output /tmp/douve-release
 ```
 
 The script requires that exact Go version, verifies downloaded modules, and
 builds with CGO disabled, trimmed paths and Git metadata disabled. It creates
-three `douve_1.2.3_<os>_<arch>.tar.gz` files and `SHA256SUMS`, refusing to
-overwrite existing output. Archives contain the binary, documentation, example
-policies, and license and notice files for Go and the linked modules.
-Douve's own code has no selected license; these notices do not grant rights to it.
-Review all applicable dependency terms and distribution permissions before
-publishing. The script does not publish artifacts or create a release.
+three archives and `SHA256SUMS`, refusing to overwrite existing output. Archives
+contain the binary, documentation, example policies, and license and notice
+files for Go and linked modules. Douve's own code has no selected license;
+these notices do not grant rights to it. Review all applicable dependency terms
+and distribution permissions before publishing.
 
 To check reproducibility, build the same checkout and toolchain into two
 different empty directories, then compare their contents with `diff -r`.
-Builds depend on the Go toolchain and module contents; reproducibility is not
-a guarantee of authenticity or equivalent results across toolchain versions.
-Go, Python, the module proxy, source tree, and environment must be trusted.
-On macOS the binary uses system libraries and frameworks; it has no bundled
-native library dependency.
+Reproducibility does not establish authenticity. Go, Python, the module proxy,
+source tree, and environment must be trusted.
 
-## Install
+## Release workflow
 
-Obtain an archive and `SHA256SUMS` through a trusted channel. Authenticate the
-checksum file independently; a checksum downloaded from the same untrusted
-location alone does not establish provenance.
-
-```sh
-cd /path/to/downloads
-shasum -a 256 -c SHA256SUMS
-tar -xzf douve_1.2.3_darwin_arm64.tar.gz
-./douve --version
-./douve --help
-./douve check examples/github-actions-read-only.yaml
-```
-
-For Linux choose the matching `linux_amd64` or `linux_arm64` archive and use
-`sha256sum -c SHA256SUMS`. The checksum file lists all three archives; either
-download all three, or verify the matching entry separately. Install the
-binary into a directory on your `PATH` using your normal host procedure, and
-retain the accompanying notices.
-
-To generate a Homebrew formula from the exact archives and their SHA256 hashes:
-
-Create a local Homebrew tap with `brew tap-new local/douve`, then generate
-`Formula/douve.rb` in that tap using the command below. Replace the example
-URL with the trusted location hosting those exact files.
+Use Conventional Commits for user-facing features (`feat`), fixes (`fix`) and
+explicit breaking changes (`!` or a `BREAKING CHANGE` footer). Other commits
+do not normally cause a release. Semantic-release's commit analyzer and notes
+generator determine whether to release and generate English notes; the
+calendar version is calculated separately in UTC. For example, the first two
+releases on 2026-12-15 are `v2026.1215.1` and `v2026.1215.2`; the first on
+2027-01-05 is `v2027.105.1`. Preview with a full local history and tags:
 
 ```sh
-python3 scripts/homebrew-formula.py --version 1.2.3 \
-  --archives /tmp/douve-1.2.3 \
-  --base-url https://example.com/douve/1.2.3 \
-  --output "$(brew --repository local/douve)/Formula/douve.rb"
-brew install local/douve/douve
-brew test local/douve/douve
+npm ci
+node scripts/preview-release.mjs dev
 ```
 
-For local testing the generator accepts a `file:///absolute/path` base URL;
-support for local URLs depends on the Homebrew version. Homebrew installs the
-binary and dependency notices. The formula must be regenerated for each
-version and reviewed before use; no tap or release is published by this
-repository. Recent Homebrew versions do not install formulae directly by path.
+CI checks pull requests and pushes to `dev` and `main`. Contributions are
+squash-merged to `dev`; promote the same content with a pull request from this
+repository's `dev` branch to `main`, merged with a merge commit (not squash):
+
+```sh
+gh pr create --base main --head dev
+```
+
+The `promotion` check rejects other PR sources to `main`. Configure GitHub
+branch rules or rulesets for **both** `dev` and `main` to require pull requests
+and the `verify` and `promotion` checks, prohibit direct pushes, and restrict
+bypasses. Do not require branches to be up to date before merging: the previous
+promotion merge commit exists only on `main`. GitHub merge-method availability
+is repository-wide, so reviewers must select squash for contributions and a
+merge commit for promotions; these branch checks do not enforce merge method.
+Verify rules and repository plan support before relying on them.
+
+Only a successful `main` push workflow can publish, using the same checked
+revision. Releases are serialized; reruns resume an incomplete draft, and
+published releases are not recreated. A later main push includes unreleased
+commits if an older workflow is superseded. No version commit or automatic
+back-merge is created. Tags and GitHub Releases are created only by that job.
+If an older run created a tag or draft but did not publish it, rerun that
+workflow first, then rerun the latest main workflow.
+Before the first release, review the entire initial history and distribution
+rights; the initial notes include all releasable commits in that history.
 
 ## Security updates
 
