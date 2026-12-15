@@ -83,7 +83,7 @@ func childCommand(t *testing.T, mode string) *Command {
 	}
 	return &Command{
 		Lifetime: context.Background(), Path: executable,
-		Args: []string{"-test.run=^TestTransportChild$"}, PassEnv: []string{"DOUVE_TEST_CHILD"},
+		Args: []string{"-test.run=^TestTransportChild$"}, Env: []string{"DOUVE_TEST_CHILD=" + mode},
 		Limits: testLimits, Grace: 200 * time.Millisecond,
 	}
 }
@@ -92,7 +92,7 @@ func TestProcessEnvironmentAndSingleUse(t *testing.T) {
 	tr := childCommand(t, "env")
 	t.Setenv("DOUVE_TEST_PASSED", "synthetic-value")
 	t.Setenv("DOUVE_TEST_HIDDEN", "synthetic-hidden")
-	tr.PassEnv = append(tr.PassEnv, "DOUVE_TEST_PASSED")
+	tr.Env = append(tr.Env, "DOUVE_TEST_PASSED=synthetic-value")
 	tr.Args = append(tr.Args, "--", "synthetic;$(not-a-command)")
 	conn, err := tr.Connect(context.Background())
 	if err != nil {
@@ -213,19 +213,16 @@ func TestProcessCrashIsSafe(t *testing.T) {
 }
 
 func TestCommandRejectsInvalidEnvironment(t *testing.T) {
-	t.Setenv("DOUVE_TEST_UNSET", "unused")
-	if err := os.Unsetenv("DOUVE_TEST_UNSET"); err != nil {
-		t.Fatal(err)
-	}
-	for _, names := range [][]string{
-		{"BAD=NAME"},
-		{"DOUVE_TEST_CHILD", "DOUVE_TEST_CHILD"},
-		{"DOUVE_TEST_UNSET"},
+	for _, values := range [][]string{
+		{"BAD NAME=value"},
+		{"DOUVE_TEST_CHILD=env", "DOUVE_TEST_CHILD=other"},
+		{"=value"},
+		{"DOUVE_TEST_CHILD=bad\x00value"},
 	} {
 		tr := childCommand(t, "env")
-		tr.PassEnv = names
+		tr.Env = values
 		if _, err := tr.Connect(context.Background()); !errors.Is(err, ErrInvalidConfig) {
-			t.Fatalf("invalid pass_env accepted: %v", err)
+			t.Fatalf("invalid environment accepted: %v", err)
 		}
 	}
 }

@@ -1,6 +1,7 @@
 package sanitize
 
 import (
+	"context"
 	"encoding/json"
 	"net/url"
 	"regexp"
@@ -10,6 +11,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/betterleaks/betterleaks/v2/sources"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -22,9 +24,10 @@ const (
 )
 
 type textPayload struct {
-	raw   string
-	kind  textKind
-	value any
+	raw           string
+	kind          textKind
+	value         any
+	customSecrets []string
 }
 
 type byteRange struct {
@@ -139,7 +142,11 @@ func (s *Sanitizer) prepareText(input string) (textPayload, error) {
 	if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
 		value, err := parseJSON(trimmed, s.maxDepth, s.maxResponseBytes)
 		if err == nil {
-			return textPayload{raw: input, kind: textJSON, value: value}, nil
+			customSecrets, err := s.checkStructuredTextRules(input, true)
+			if err != nil {
+				return textPayload{}, ErrRejected
+			}
+			return textPayload{raw: input, kind: textJSON, value: value, customSecrets: customSecrets}, nil
 		}
 		if !looksLikeYAML(trimmed) {
 			return textPayload{}, ErrRejected
@@ -148,7 +155,11 @@ func (s *Sanitizer) prepareText(input string) (textPayload, error) {
 		if err != nil {
 			return textPayload{}, ErrRejected
 		}
-		return textPayload{raw: input, kind: textYAML, value: value}, nil
+		customSecrets, err := s.checkStructuredTextRules(input, false)
+		if err != nil {
+			return textPayload{}, ErrRejected
+		}
+		return textPayload{raw: input, kind: textYAML, value: value, customSecrets: customSecrets}, nil
 	}
 
 	if looksLikeYAML(input) {
@@ -156,9 +167,76 @@ func (s *Sanitizer) prepareText(input string) (textPayload, error) {
 		if err != nil {
 			return textPayload{}, ErrRejected
 		}
-		return textPayload{raw: input, kind: textYAML, value: value}, nil
+		customSecrets, err := s.checkStructuredTextRules(input, false)
+		if err != nil {
+			return textPayload{}, ErrRejected
+		}
+		return textPayload{raw: input, kind: textYAML, value: value, customSecrets: customSecrets}, nil
 	}
 	return textPayload{raw: input, kind: textPlain}, nil
+}
+
+func (s *Sanitizer) checkStructuredTextRules(input string, isJSON bool) ([]string, error) {
+	if s.additionalScanner == nil {
+		return nil, nil
+	}
+	matches, err := s.additionalScanner.ScanSpanValues(context.Background(), sources.Fragment{Raw: input})
+	if err != nil {
+		return nil, ErrRejected
+	}
+	if len(matches) == 0 {
+		return nil, nil
+	}
+	if !isJSON {
+		if strings.Contains(input, `\`) {
+			return nil, ErrRejected
+		}
+		secrets := make([]string, 0, len(matches)*2)
+		for _, match := range matches {
+			if match.Start < 0 || match.End > len(input) || match.Start >= match.End {
+				return nil, ErrRejected
+			}
+			raw := input[match.Start:match.End]
+			if strings.ContainsAny(raw, "\r\n:{}[],#\\\"'") {
+				return nil, ErrRejected
+			}
+			secrets = append(secrets, raw, match.Value)
+		}
+		return secrets, nil
+	}
+	var stringsInJSON []byteRange
+	for i := 0; i < len(input); i++ {
+		if input[i] != '"' {
+			continue
+		}
+		start := i + 1
+		for i++; i < len(input); i++ {
+			if input[i] == '\\' {
+				i++
+			} else if input[i] == '"' {
+				break
+			}
+		}
+		if i >= len(input) {
+			return nil, ErrRejected
+		}
+		stringsInJSON = append(stringsInJSON, byteRange{start: start, end: i})
+	}
+	secrets := make([]string, 0, len(matches)*2)
+	for _, match := range matches {
+		index := sort.Search(len(stringsInJSON), func(i int) bool {
+			return stringsInJSON[i].end >= match.End
+		})
+		if index == len(stringsInJSON) || match.Start < stringsInJSON[index].start || match.Start >= match.End {
+			return nil, ErrRejected
+		}
+		var decoded string
+		if err := json.Unmarshal([]byte(`"`+input[match.Start:match.End]+`"`), &decoded); err != nil {
+			return nil, ErrRejected
+		}
+		secrets = append(secrets, decoded, match.Value)
+	}
+	return secrets, nil
 }
 
 func (s *Sanitizer) transformText(payload textPayload, secrets *secretSet) (string, error) {
@@ -214,6 +292,19 @@ func looksLikeYAML(input string) bool {
 func (s *Sanitizer) collectStringSecrets(input string, secrets *secretSet) error {
 	if !utf8.ValidString(input) {
 		return ErrRejected
+	}
+	if s.additionalScanner != nil {
+		matches, err := s.additionalScanner.ScanSpanValues(context.Background(), sources.Fragment{Raw: input})
+		if err != nil {
+			return ErrRejected
+		}
+		for _, match := range matches {
+			if match.Start < 0 || match.End > len(input) || match.Start >= match.End {
+				return ErrRejected
+			}
+			secrets.add(match.Value)
+			secrets.add(input[match.Start:match.End])
+		}
 	}
 	assignments, err := s.findAssignments(input)
 	if err != nil {

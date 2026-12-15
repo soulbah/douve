@@ -11,6 +11,8 @@ import (
 
 	"github.com/betterleaks/betterleaks/v2/config"
 	"github.com/betterleaks/betterleaks/v2/redact"
+	"github.com/betterleaks/betterleaks/v2/scan"
+	"github.com/betterleaks/betterleaks/v2/sources"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -109,6 +111,7 @@ type Sanitizer struct {
 	sensitiveURLFields map[string]struct{}
 	defaultRedactor    stringRedactor
 	additionalRedactor stringRedactor
+	additionalScanner  *scan.Scanner
 	calls              chan struct{}
 }
 
@@ -182,10 +185,21 @@ func New(cfg Config) (*Sanitizer, error) {
 	}
 
 	var additionalScanner stringRedactor
+	var customScanner *scan.Scanner
 	if len(customRules) != 0 {
 		customConfig := &config.Config{Rules: customRules}
 		additionalOptions := append([]redact.Option{redact.WithConfig(customConfig)}, scannerOptions...)
 		additionalScanner, err = redact.New(additionalOptions...)
+		if err != nil {
+			return nil, fmt.Errorf("%w: initialize additional detector", ErrConfig)
+		}
+		customScanner, err = scan.New(customConfig,
+			scan.WithPrecompile(),
+			scan.WithMaxDecodeDepth(5),
+			scan.WithMaxSpanMatches(cfg.MaxSpanMatches),
+			scan.WithWorkers(1),
+			scan.WithAllowSignatures(),
+		)
 		if err != nil {
 			return nil, fmt.Errorf("%w: initialize additional detector", ErrConfig)
 		}
@@ -202,6 +216,7 @@ func New(cfg Config) (*Sanitizer, error) {
 		sensitiveURLFields: sensitiveURLFields,
 		defaultRedactor:    defaultScanner,
 		additionalRedactor: additionalScanner,
+		additionalScanner:  customScanner,
 		calls:              make(chan struct{}, cfg.MaxConcurrentCalls),
 	}, nil
 }
@@ -302,6 +317,9 @@ func (s *Sanitizer) SanitizeToolResult(ctx context.Context, input *mcp.CallToolR
 		}
 	}
 	for _, payload := range prepared {
+		for _, secret := range payload.customSecrets {
+			secrets.add(secret)
+		}
 		if payload.kind != textPlain {
 			if err := s.collectSecrets(payload.value, false, 1, secrets); err != nil {
 				return nil, ErrRejected
@@ -563,6 +581,12 @@ func (s *Sanitizer) sanitizeString(input string, secrets *secretSet) (string, er
 	output, err = s.maskAssignments(output)
 	if err != nil {
 		return "", err
+	}
+	if output != input && s.additionalScanner != nil {
+		matches, err := s.additionalScanner.ScanSpans(context.Background(), sources.Fragment{Raw: input})
+		if err != nil || len(matches) != 0 {
+			return "", ErrRejected
+		}
 	}
 	output, err = replaceKnownSecrets(output, secrets, s.replacement, s.maxResponseBytes)
 	if err != nil {

@@ -16,8 +16,10 @@ var (
 )
 
 const (
-	maxTools        = 1024
-	maxCatalogBytes = 16 << 20
+	// MaxTools is the maximum number of tools accepted from one upstream catalog.
+	MaxTools = 1024
+	// MaxCatalogBytes bounds the combined serialized catalog schemas.
+	MaxCatalogBytes = 16 << 20
 )
 
 // Tool describes the exact upstream schemas captured before SDK decoding.
@@ -72,7 +74,7 @@ func New(config *Config, catalog []Tool) (*Engine, error) {
 	if config != nil && !config.loaded {
 		return nil, ErrConfig
 	}
-	if len(catalog) > maxTools {
+	if len(catalog) > MaxTools {
 		return nil, ErrCatalog
 	}
 	limits, _, _ := config.Settings()
@@ -81,7 +83,7 @@ func New(config *Config, catalog []Tool) (*Engine, error) {
 	total := 0
 	for _, tool := range catalog {
 		total += len(tool.Name) + len(tool.InputSchema) + len(tool.OutputSchema)
-		if total > maxCatalogBytes {
+		if total > MaxCatalogBytes {
 			return nil, ErrCatalog
 		}
 		if !toolName.MatchString(tool.Name) || seen[tool.Name] {
@@ -116,7 +118,7 @@ func New(config *Config, catalog []Tool) (*Engine, error) {
 // after the SDK has decoded an object; use raw schemas at the transport boundary
 // when duplicate-key rejection is required.
 func SDKCatalog(tools []*mcp.Tool) ([]Tool, error) {
-	if len(tools) > maxTools {
+	if len(tools) > MaxTools {
 		return nil, ErrCatalog
 	}
 	result := make([]Tool, 0, len(tools))
@@ -154,6 +156,16 @@ func (e *Engine) Allowed(name string) bool {
 	}
 	_, ok := e.tools[name]
 	return ok
+}
+
+// HasOutputSchema reports whether the discovered tool declared an output
+// schema that must be checked after sanitization.
+func (e *Engine) HasOutputSchema(name string) bool {
+	if e == nil {
+		return false
+	}
+	schemas, ok := e.tools[name]
+	return ok && schemas.output != nil
 }
 
 // ValidateCall must be called for every invocation, using the exact bytes that

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -144,6 +146,31 @@ func TestConfigStrictness(t *testing.T) {
 	}
 	if _, err := Load(strings.NewReader("version: 1\ntools: " + strings.Repeat("[", 10000))); !errors.Is(err, ErrConfig) {
 		t.Fatal("excessively nested policy accepted")
+	}
+}
+
+func TestLoadFilePreservesCustomRulesError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "policy.yaml")
+	if err := os.WriteFile(path, []byte("version: 1\nredaction: {rules_file: missing.toml}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadFile(path); !errors.Is(err, ErrCustomRules) {
+		t.Fatalf("custom rules failure was not preserved: %v", err)
+	}
+}
+
+func TestCustomRulesRejectUnknownFields(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "policy.yaml")
+	if err := os.WriteFile(path, []byte("version: 1\nredaction: {rules_file: rules.toml}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	rules := "[[rules]]\nid = 'synthetic'\nregex = 'SECRET_[A-Z]+'\nunsupported = true\n"
+	if err := os.WriteFile(filepath.Join(dir, "rules.toml"), []byte(rules), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadFile(path); !errors.Is(err, ErrCustomRules) {
+		t.Fatal("unknown custom rule field was accepted")
 	}
 }
 
