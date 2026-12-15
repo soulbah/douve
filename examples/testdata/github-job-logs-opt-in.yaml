@@ -1,0 +1,24 @@
+# Test fixture only. Requires independently bounded upstream log reads.
+version: 1
+redaction:
+  sensitive_fields: [logs_url, download_url, archive_download_url, artifacts_url]
+tools:
+  allow: [get_job_logs]
+  constraints:
+    get_job_logs:
+      type: object
+      additionalProperties: false
+      required: [owner, repo, job_id, return_content, tail_lines]
+      properties:
+        owner: {type: string, const: example-org}
+        repo: {type: string, const: example-repo}
+        job_id: {type: integer, const: 654321}
+        return_content: {type: boolean, const: true}
+        tail_lines: {type: integer, minimum: 1, maximum: 200}
+limits:
+  max_response_bytes: 1048576
+  max_request_bytes: 262144
+  max_depth: 64
+  max_concurrent_calls: 1
+  call_timeout: 60s
+audit: {enabled: true}

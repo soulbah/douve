@@ -1,0 +1,37 @@
+# Synthetic example; see README.md before use.
+version: 1
+upstream:
+  pass_env: [GRAFANA_URL, GRAFANA_SERVICE_ACCOUNT_TOKEN]
+tools:
+  allow: [query_loki_logs, query_prometheus]
+  constraints:
+    query_loki_logs:
+      type: object
+      additionalProperties: false
+      required: [datasourceUid, logql, startRfc3339, endRfc3339, limit, direction, queryType]
+      properties:
+        datasourceUid: {type: string, const: example-loki}
+        logql: {type: string, const: '{namespace="example"}'}
+        startRfc3339: {type: string, const: now-1h}
+        endRfc3339: {type: string, const: now}
+        limit: {type: integer, minimum: 1, maximum: 100}
+        direction: {type: string, const: backward}
+        queryType: {type: string, const: range}
+    query_prometheus:
+      type: object
+      additionalProperties: false
+      required: [datasourceUid, expr, startTime, endTime, stepSeconds, queryType]
+      properties:
+        datasourceUid: {type: string, const: example-prometheus}
+        expr: {type: string, const: 'sum(up{namespace="example"})'}
+        startTime: {type: string, const: now-1h}
+        endTime: {type: string, const: now}
+        stepSeconds: {type: integer, minimum: 60, maximum: 3600}
+        queryType: {type: string, const: range}
+limits:
+  max_response_bytes: 1048576
+  max_request_bytes: 262144
+  max_depth: 64
+  max_concurrent_calls: 4
+  call_timeout: 60s
+audit: {enabled: true}
