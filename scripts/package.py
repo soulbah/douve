@@ -60,6 +60,16 @@ def add_file(archive, name, data, mode):
     archive.addfile(info, io.BytesIO(data))
 
 
+def documentation_files():
+    return [
+        ROOT / "README.md",
+        ROOT / "SECURITY.md",
+        *sorted((ROOT / "docs").glob("*.md")),
+        ROOT / "examples" / "README.md",
+        *sorted((ROOT / "examples").glob("*.yaml")),
+    ]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--version", required=True, help="numeric release version, e.g. 1.2.3")
@@ -91,12 +101,8 @@ def main():
                 with gzip.GzipFile(filename="", mode="wb", fileobj=output, mtime=0) as compressed:
                     with tarfile.open(fileobj=compressed, mode="w", format=tarfile.PAX_FORMAT) as archive:
                         add_file(archive, "douve", binary.read_bytes(), 0o755)
-                        add_file(archive, "README.md", (ROOT / "README.md").read_bytes(), 0o644)
-                        add_file(archive, "SECURITY.md", (ROOT / "SECURITY.md").read_bytes(), 0o644)
-                        for doc in sorted((ROOT / "docs").glob("*.md")):
-                            add_file(archive, f"docs/{doc.name}", doc.read_bytes(), 0o644)
-                        example = ROOT / "examples" / "github-actions-read-only.yaml"
-                        add_file(archive, f"examples/{example.name}", example.read_bytes(), 0o644)
+                        for doc in documentation_files():
+                            add_file(archive, doc.relative_to(ROOT).as_posix(), doc.read_bytes(), 0o644)
                         for filename, data in license_files.items():
                             add_file(archive, filename, data, 0o644)
             checksums.append(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {name}\n")

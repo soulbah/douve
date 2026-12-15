@@ -16,8 +16,8 @@ python3 scripts/package.py --version 1.2.3 --output /tmp/douve-1.2.3
 The script requires that exact Go version, verifies downloaded modules, and
 builds with CGO disabled, trimmed paths and Git metadata disabled. It creates
 three `douve_1.2.3_<os>_<arch>.tar.gz` files and `SHA256SUMS`, refusing to
-overwrite existing output. Archives contain the binary, documentation, one
-example policy, and license and notice files for Go and the linked modules.
+overwrite existing output. Archives contain the binary, documentation, example
+policies, and license and notice files for Go and the linked modules.
 Douve's own code has no selected license; these notices do not grant rights to it.
 Review all applicable dependency terms and distribution permissions before
 publishing. The script does not publish artifacts or create a release.

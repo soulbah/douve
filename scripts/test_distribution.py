@@ -1,15 +1,32 @@
 import hashlib
+import importlib.util
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
+from urllib.parse import unquote, urlsplit
 
 
 ROOT = Path(__file__).resolve().parent.parent
 
 
 class DistributionTests(unittest.TestCase):
+    def test_packaged_documentation_links_resolve(self):
+        spec = importlib.util.spec_from_file_location("package", ROOT / "scripts/package.py")
+        package = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(package)
+        files = set(package.documentation_files())
+        for path in files:
+            if path.suffix != ".md":
+                continue
+            for link in re.findall(r"\]\(([^ )]+)(?:\s+[^)]*)?\)", path.read_text()):
+                target = urlsplit(link)
+                if not target.scheme and not target.netloc and target.path:
+                    resolved = (path.parent / unquote(target.path)).resolve()
+                    self.assertIn(resolved, files, f"{path.relative_to(ROOT)}: {link}")
+
     def test_formula_hashes_and_rejects_overwrite(self):
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)
