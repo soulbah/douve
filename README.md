@@ -1,9 +1,10 @@
 # Douve
 
-Douve is an MCP stdio tool proxy with the `douve` CLI. It connects one
+Douve is an MCP tool proxy with the `douve` CLI. It connects one
 host-configured upstream command or Streamable HTTP endpoint to one downstream
-MCP client, applies an optional tool allowlist and request constraints, and
-sanitizes tool catalogs and results. It is still a development spike, not a
+MCP client over stdio by default, or an optional local Streamable HTTP endpoint.
+It applies an optional tool allowlist and request constraints, and sanitizes
+tool catalogs and results. It is still a development spike, not a
 production-ready security boundary; process isolation and access controls
 remain external responsibilities.
 
@@ -63,4 +64,17 @@ variable, never in the URL or command line:
 
 See [upstream HTTP](docs/upstream-http.md) for supported responses, restrictions,
 and security limitations. Use only a synthetic local server for development.
+
+For an MCP client that needs HTTP instead of stdio, the host may provide a
+separate high-entropy Bearer token in `DOUVE_HTTP_TOKEN` and start one local
+session with:
+
+```sh
+./bin/douve --listen 127.0.0.1:8080 --listen-auth-env DOUVE_HTTP_TOKEN -- ./bin/synthetic-server
+```
+
+The client uses `http://127.0.0.1:8080/mcp` and sends that token in its
+Authorization header. No listener is started by default. See
+[local HTTP](docs/local-http.md) for credential requirements, supported protocol
+behavior, lifecycle, and security limitations.
 

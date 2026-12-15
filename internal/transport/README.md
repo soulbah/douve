@@ -4,6 +4,8 @@ This package implements `mcp.Transport` for the pinned official SDK. It is
 transport infrastructure only: it is **not a guard** and must not be used as
 a raw proxy. The HTTP upstream contract and its additional restrictions are
 described in [upstream HTTP](../../docs/upstream-http.md).
+The authenticated, single-session downstream is described in
+[local HTTP](../../docs/local-http.md).
 
 ## Contract
 

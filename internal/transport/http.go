@@ -319,6 +319,11 @@ func containsBearer(data []byte, bearer string) bool {
 	}
 }
 
+// ContainsBearer checks JSON and common embedded JSON escapes for a credential.
+func ContainsBearer(data []byte, bearer string) bool {
+	return containsBearer(data, bearer)
+}
+
 // Embedded documents may escape individual ASCII characters of the token.
 func containsEscapedBearer(text, bearer string) bool {
 	if !strings.Contains(text, `\`) {

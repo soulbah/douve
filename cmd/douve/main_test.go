@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -138,6 +139,13 @@ func TestInvalidCommandLinesFailWithoutExposingArguments(t *testing.T) {
 		{"--auth-env"},
 		{"--auth-env", "FIRST", "--auth-env", "SECOND", "--url", "http://127.0.0.1"},
 		{"--auth-env", "TOKEN", "--", "server"},
+		{"--listen", "127.0.0.1:8080", "--", "server"},
+		{"--listen-auth-env", "TOKEN", "--", "server"},
+		{"--listen"},
+		{"--listen-auth-env"},
+		{"--listen", "one", "--listen", "two", "--listen-auth-env", "TOKEN", "--", "server"},
+		{"--listen", "one", "--listen-auth-env", "TOKEN", "--listen-auth-env", "OTHER", "--", "server"},
+		{"--help", "--listen", "SYNTHETIC_PRIVATE_PATH"},
 		{"--url", "SYNTHETIC_PRIVATE_PATH", "--", "server"},
 		{"--config", "SYNTHETIC_PRIVATE_PATH", "--", "server"},
 		{"SYNTHETIC_PRIVATE_PATH"},
@@ -220,6 +228,86 @@ func TestHTTPCLIConnectsWithHostBearer(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("HTTP CLI did not stop after downstream closure")
 	}
+}
+
+func TestLocalHTTPCLIConnects(t *testing.T) {
+	server := mcp.NewServer(&mcp.Implementation{Name: "synthetic", Version: "test"}, &mcp.ServerOptions{
+		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
+	})
+	server.AddTool(&mcp.Tool{Name: "echo", InputSchema: map[string]any{"type": "object"}}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "synthetic result"}}}, nil
+	})
+	upstream := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{JSONResponse: true}))
+	defer upstream.Close()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := listener.Addr().String()
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	token := "synthetic-local-token-0123456789abcdef"
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stdout := &writeBuffer{Buffer: &bytes.Buffer{}}
+	stderr := &bytes.Buffer{}
+	done := make(chan int, 1)
+	go func() {
+		done <- runWithIO([]string{"--listen", address, "--listen-auth-env", "LOCAL_TOKEN", "--url", upstream.URL},
+			failOnRead{t}, stdout, stderr, []string{"LOCAL_TOKEN=" + token}, "test", ctx)
+	}()
+	endpoint := "http://" + address + "/mcp"
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		response, err := (&http.Client{Timeout: 200 * time.Millisecond}).Get(endpoint)
+		if err == nil {
+			_ = response.Body.Close()
+			break
+		}
+		select {
+		case <-done:
+			t.Fatal("local HTTP CLI stopped before listening")
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("local HTTP CLI did not listen")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	client := mcp.NewClient(&mcp.Implementation{Name: "synthetic-client", Version: "test"}, &mcp.ClientOptions{
+		Capabilities: &mcp.ClientCapabilities{}, MultiRoundTrip: &mcp.MultiRoundTripOptions{Disabled: true},
+	})
+	connectCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stop()
+	session, err := client.Connect(connectCtx, &mcp.StreamableClientTransport{
+		Endpoint: endpoint, HTTPClient: &http.Client{Transport: localCLIBearer{token: token}},
+		MaxRetries: -1,
+	}, nil)
+	if err != nil {
+		t.Fatalf("connect local CLI: %v", err)
+	}
+	result, err := session.CallTool(connectCtx, &mcp.CallToolParams{Name: "echo", Arguments: map[string]any{}})
+	if err != nil || result == nil || result.IsError {
+		t.Fatal("local HTTP CLI tool call failed")
+	}
+	_ = session.Close()
+	select {
+	case code := <-done:
+		if code != 0 || stdout.Len() != 0 || strings.Contains(stderr.String(), token) || strings.Contains(stderr.String(), address) {
+			t.Fatal("local HTTP CLI did not terminate safely")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("local HTTP CLI did not stop after session deletion")
+	}
+}
+
+type localCLIBearer struct{ token string }
+
+func (t localCLIBearer) RoundTrip(req *http.Request) (*http.Response, error) {
+	copy := req.Clone(req.Context())
+	copy.Header.Set("Authorization", "Bearer "+t.token)
+	return http.DefaultTransport.RoundTrip(copy)
 }
 
 func TestHTTPCLIRejectsUntrustedTLS(t *testing.T) {

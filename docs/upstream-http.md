@@ -1,7 +1,8 @@
 # Streamable HTTP upstream
 
-Douve serves one downstream MCP client over stdio and connects to exactly one
-host-configured Streamable HTTP upstream:
+Douve serves one downstream MCP client over stdio by default, or optional
+[local HTTP](local-http.md), and connects to exactly one host-configured
+Streamable HTTP upstream:
 
 ```sh
 douve [--config FILE] [--auth-env NAME] --url URL
@@ -16,8 +17,8 @@ douve --auth-env MCP_TOKEN --url https://mcp.example.com/mcp
 
 `--url` and the command after `--` are mutually exclusive. `douve check FILE`
 continues to validate the policy without connecting. The same policy,
-allowlist, schema validation, sanitizer, and downstream stdio restrictions apply
-to either upstream. Without a policy all discovered tools are eligible.
+allowlist, schema validation, and sanitizer apply to either upstream and either
+downstream. Without a policy all discovered tools are eligible.
 
 ## Host configuration and authentication
 

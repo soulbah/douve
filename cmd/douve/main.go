@@ -20,6 +20,8 @@ type cliOptions struct {
 	configPath  string
 	url         string
 	authEnv     string
+	listen      string
+	listenAuth  string
 	help        bool
 	showVersion bool
 }
@@ -46,7 +48,7 @@ func runWithIO(args []string, stdin io.ReadCloser, stdout io.WriteCloser, stderr
 		return 2
 	}
 	if options.help {
-		if options.showVersion || options.configPath != "" || options.url != "" || options.authEnv != "" || hasSeparator {
+		if options.showVersion || options.configPath != "" || options.url != "" || options.authEnv != "" || options.listen != "" || options.listenAuth != "" || hasSeparator {
 			fmt.Fprintln(stderr, "invalid command-line options")
 			return 2
 		}
@@ -54,7 +56,7 @@ func runWithIO(args []string, stdin io.ReadCloser, stdout io.WriteCloser, stderr
 		return 0
 	}
 	if options.showVersion {
-		if options.configPath != "" || options.url != "" || options.authEnv != "" || hasSeparator {
+		if options.configPath != "" || options.url != "" || options.authEnv != "" || options.listen != "" || options.listenAuth != "" || hasSeparator {
 			fmt.Fprintln(stderr, "invalid command-line options")
 			return 2
 		}
@@ -67,6 +69,10 @@ func runWithIO(args []string, stdin io.ReadCloser, stdout io.WriteCloser, stderr
 		writeUsage(stderr)
 		return 2
 	}
+	if (options.listen == "") != (options.listenAuth == "") {
+		fmt.Fprintln(stderr, "HTTP listening requires an address and a dedicated authentication variable")
+		return 2
+	}
 
 	var config *policy.Config
 	if options.configPath != "" {
@@ -77,15 +83,17 @@ func runWithIO(args []string, stdin io.ReadCloser, stdout io.WriteCloser, stderr
 		}
 	}
 	if err := proxy.Run(ctx, proxy.Options{
-		Config:  config,
-		Command: command,
-		URL:     options.url,
-		AuthEnv: options.authEnv,
-		HostEnv: hostEnv,
-		Stdin:   stdin,
-		Stdout:  stdout,
-		Stderr:  stderr,
-		Version: productVersion,
+		Config:        config,
+		Command:       command,
+		URL:           options.url,
+		AuthEnv:       options.authEnv,
+		Listen:        options.listen,
+		ListenAuthEnv: options.listenAuth,
+		HostEnv:       hostEnv,
+		Stdin:         stdin,
+		Stdout:        stdout,
+		Stderr:        stderr,
+		Version:       productVersion,
 	}); err != nil {
 		switch {
 		case errors.Is(err, proxy.ErrConfig):
@@ -142,7 +150,7 @@ func parseArgs(args []string) (cliOptions, []string, bool, error) {
 		flags = args[:separator]
 		command = args[separator+1:]
 	}
-	configSet, urlSet, authSet := false, false, false
+	configSet, urlSet, authSet, listenSet, listenAuthSet := false, false, false, false, false
 	for i := 0; i < len(flags); i++ {
 		arg := flags[i]
 		switch {
@@ -189,6 +197,28 @@ func parseArgs(args []string) (cliOptions, []string, bool, error) {
 			}
 			options.authEnv = value
 			i = next
+		case arg == "--listen" || strings.HasPrefix(arg, "--listen="):
+			if listenSet {
+				return cliOptions{}, nil, false, errors.New("duplicate option")
+			}
+			listenSet = true
+			value, next, ok := optionValue(flags, i, "--listen")
+			if !ok {
+				return cliOptions{}, nil, false, errors.New("--listen requires a value")
+			}
+			options.listen = value
+			i = next
+		case arg == "--listen-auth-env" || strings.HasPrefix(arg, "--listen-auth-env="):
+			if listenAuthSet {
+				return cliOptions{}, nil, false, errors.New("duplicate option")
+			}
+			listenAuthSet = true
+			value, next, ok := optionValue(flags, i, "--listen-auth-env")
+			if !ok {
+				return cliOptions{}, nil, false, errors.New("--listen-auth-env requires a value")
+			}
+			options.listenAuth = value
+			i = next
 		default:
 			return cliOptions{}, nil, false, errors.New("unknown option or missing -- separator")
 		}
@@ -217,8 +247,8 @@ func writeConfigError(w io.Writer, err error) {
 
 func writeUsage(w io.Writer) {
 	fmt.Fprintln(w, `Usage:
-  douve [--config FILE] -- <server> [args...]
-  douve [--config FILE] [--auth-env NAME] --url URL
+  douve [--config FILE] [--listen ADDRESS --listen-auth-env NAME] -- <server> [args...]
+  douve [--config FILE] [--listen ADDRESS --listen-auth-env NAME] [--auth-env NAME] --url URL
   douve check FILE
   douve check --help
   douve --version
@@ -229,6 +259,7 @@ Examples:
   douve --config policy.yaml -- ./mcp-server --stdio
   douve -- ./mcp-server --stdio
   douve --auth-env MCP_TOKEN --url https://mcp.example.com/mcp
+  douve --listen 127.0.0.1:8080 --listen-auth-env DOUVE_HTTP_TOKEN -- ./mcp-server
 
 Without --config, all discovered tools are eligible and no business allowlist
 is applied; bounded sanitization still applies. With a policy, tools.allow is

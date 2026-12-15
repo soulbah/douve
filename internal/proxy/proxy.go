@@ -5,10 +5,12 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
+	"net/url"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -48,15 +50,17 @@ const (
 // Options contains host-controlled settings. Command is an argv vector, never
 // shell text. URL and AuthEnv are host-controlled. HostEnv is a trusted snapshot.
 type Options struct {
-	Config  *policy.Config
-	Command []string
-	URL     string
-	AuthEnv string
-	HostEnv []string
-	Stdin   io.ReadCloser
-	Stdout  io.WriteCloser
-	Stderr  io.Writer
-	Version string
+	Config        *policy.Config
+	Command       []string
+	URL           string
+	AuthEnv       string
+	Listen        string
+	ListenAuthEnv string
+	HostEnv       []string
+	Stdin         io.ReadCloser
+	Stdout        io.WriteCloser
+	Stderr        io.Writer
+	Version       string
 }
 
 type runtimeConfig struct {
@@ -66,6 +70,7 @@ type runtimeConfig struct {
 	sanitizer    *sanitize.Sanitizer
 	auditEnabled bool
 	bearer       string
+	listenBearer string
 }
 
 type auditLog struct {
@@ -112,6 +117,24 @@ func Run(ctx context.Context, options Options) error {
 	if err != nil {
 		return ErrConfig
 	}
+	if (options.Listen == "") != (options.ListenAuthEnv == "") {
+		return ErrConfig
+	}
+	if options.Listen != "" {
+		bearer, err := transport.BearerFromEnvironment(options.ListenAuthEnv, options.HostEnv)
+		decodedURL, decodeErr := url.PathUnescape(options.URL)
+		if err != nil || len(bearer) < 32 || !transport.ValidListenAddress(options.Listen) ||
+			policy.PseudonymKeyConflicts(options.ListenAuthEnv, bearer, options.HostEnv) ||
+			decodeErr != nil || strings.Contains(options.URL, bearer) || strings.Contains(decodedURL, bearer) {
+			return ErrConfig
+		}
+		for _, part := range append(slices.Clone(options.Command), config.environment...) {
+			if strings.Contains(part, bearer) {
+				return ErrConfig
+			}
+		}
+		config.listenBearer = bearer
+	}
 
 	lifetime, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -127,7 +150,9 @@ func Run(ctx context.Context, options Options) error {
 	var failure atomic.Uint32
 	if options.URL != "" {
 		bearer, err := transport.BearerFromEnvironment(options.AuthEnv, options.HostEnv)
-		if err != nil || policy.PseudonymKeyConflicts(options.AuthEnv, bearer, options.HostEnv) {
+		if err != nil || policy.PseudonymKeyConflicts(options.AuthEnv, bearer, options.HostEnv) ||
+			(config.listenBearer != "" && (options.AuthEnv == options.ListenAuthEnv ||
+				bearer != "" && (strings.Contains(bearer, config.listenBearer) || strings.Contains(config.listenBearer, bearer)))) {
 			return ErrConfig
 		}
 		config.bearer = bearer
@@ -313,9 +338,14 @@ func serve(
 		return ErrCatalog
 	}
 
+	sessionID := ""
+	if options.Listen != "" {
+		sessionID = rand.Text()
+	}
 	server := mcp.NewServer(&mcp.Implementation{Name: "douve", Version: versionOrDev(options.Version)}, &mcp.ServerOptions{
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
 		PageSize:     catalogPageSize,
+		GetSessionID: func() string { return sessionID },
 	})
 	semaphore := make(chan struct{}, config.limits.MaxConcurrentCalls)
 	for _, tool := range tools {
@@ -331,13 +361,18 @@ func serve(
 	}
 	server.AddReceivingMiddleware(downstreamMiddleware(engine, audit, failure, cancel))
 
-	err = server.Run(lifetime, &transport.IO{
-		Reader: options.Stdin,
-		Writer: options.Stdout,
-		Limits: config.transport,
-	})
-	if ctx.Err() != nil {
-		return nil
+	if options.Listen != "" {
+		err = transport.ServeLocalHTTP(lifetime, transport.LocalHTTPOptions{
+			Address: options.Listen, Bearer: config.listenBearer, SessionID: sessionID,
+			Server: server, Limits: config.transport, Timeout: config.limits.CallTimeout,
+			MaxConcurrent: config.limits.MaxConcurrentCalls, OnClose: cancel,
+		})
+	} else {
+		err = server.Run(lifetime, &transport.IO{
+			Reader: options.Stdin,
+			Writer: options.Stdout,
+			Limits: config.transport,
+		})
 	}
 	state := failure.Load()
 	if state == failureUpstream || state == failureCatalogChanged || state == failureUpstreamUnsupportedMessage {
@@ -347,6 +382,9 @@ func serve(
 	if state == failureDownstreamUnsupportedMessage {
 		audit.event("downstream_error", "unsupported_notification", "")
 		return ErrDownstream
+	}
+	if ctx.Err() != nil {
+		return nil
 	}
 	if err == nil || errors.Is(err, io.EOF) || errors.Is(err, mcp.ErrConnectionClosed) || errors.Is(err, context.Canceled) {
 		return nil
@@ -424,7 +462,7 @@ func discover(
 		}
 	}
 	safeCatalog, err := runtime.sanitizer.SanitizeToolCatalog(ctx, &mcp.ListToolsResult{Tools: allowed})
-	if err != nil || containsCredential(safeCatalog, runtime.bearer) {
+	if err != nil || containsCredential(safeCatalog, runtime.bearer) || containsCredential(safeCatalog, runtime.listenBearer) {
 		return nil, nil, ErrCatalog
 	}
 	safeSchemas, err := policy.SDKCatalog(safeCatalog.Tools)
@@ -504,7 +542,7 @@ func toolHandler(
 			audit.event("response_rejected", "sanitization_failed", name, time.Since(started))
 			return sanitize.SafeToolErrorResult(), nil
 		}
-		if containsCredential(safe, config.bearer) {
+		if containsCredential(safe, config.bearer) || containsCredential(safe, config.listenBearer) {
 			audit.event("response_rejected", "credential_detected", name, time.Since(started))
 			return sanitize.SafeToolErrorResult(), nil
 		}
@@ -518,7 +556,7 @@ func containsCredential(value any, bearer string) bool {
 		return false
 	}
 	data, err := json.Marshal(value)
-	return err != nil || bytes.Contains(data, []byte(bearer))
+	return err != nil || transport.ContainsBearer(data, bearer)
 }
 
 type upstreamToolCaller interface {
