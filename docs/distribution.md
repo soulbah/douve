@@ -70,7 +70,7 @@ Use Conventional Commits for user-facing features (`feat`), fixes (`fix`) and ex
 go run ./tools/release preview
 ```
 
-CI checks pull requests and pushes to `main`, including native Windows AMD64 and ARM64 jobs; see [CONTRIBUTING.md](../CONTRIBUTING.md) for the contribution process. Protect `main` with pull requests and the `verify` and Windows checks, prohibit direct pushes, and restrict bypasses. The existing required `promotion` check is temporarily retained as a compatibility check without a source-branch restriction; remove it from branch protection before removing the compatibility job. Verify rules and repository plan support before relying on them.
+CI checks pull requests and pushes to `main`, including native macOS ARM64 and Windows AMD64 and ARM64 jobs; see [CONTRIBUTING.md](../CONTRIBUTING.md) for the contribution process. Protect `main` with pull requests and the `verify` and native checks, prohibit direct pushes, and restrict bypasses. The existing required `promotion` check is temporarily retained as a compatibility check without a source-branch restriction; remove it from branch protection before removing the compatibility job. Verify rules and repository plan support before relying on them.
 
 Only a successful `main` push workflow can publish, using the same checked revision. Releases are serialized; reruns resume an incomplete draft, and published releases are not recreated. A later main push includes unreleased commits if an older workflow is superseded. No version commit or automatic back-merge is created. Tags and GitHub Releases are created only by that job. If an older run created a tag or draft but did not publish it, rerun that workflow first, then rerun the latest main workflow.
 

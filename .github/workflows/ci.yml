@@ -33,7 +33,7 @@ jobs:
     steps:
       - run: echo "Compatibility check for the current branch protection."
 
-  windows:
+  native:
     strategy:
       fail-fast: false
       matrix:
@@ -42,6 +42,9 @@ jobs:
             architecture: amd64
             os_architecture: X64
           - runner: windows-11-arm
+            architecture: arm64
+            os_architecture: Arm64
+          - runner: macos-latest
             architecture: arm64
             os_architecture: Arm64
     runs-on: ${{ matrix.runner }}
@@ -55,7 +58,8 @@ jobs:
           go-version: '1.27.5'
           architecture: ${{ matrix.architecture }}
           cache: false
-      - name: Verify native architecture
+      - name: Verify native Windows architecture
+        if: runner.os == 'Windows'
         shell: pwsh
         env:
           EXPECTED_ARCH: ${{ matrix.architecture }}
@@ -63,12 +67,23 @@ jobs:
         run: |
           if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -cne $env:EXPECTED_OS_ARCH) { throw 'Unexpected operating system architecture' }
           if ((go env GOHOSTARCH) -cne $env:EXPECTED_ARCH -or (go env GOARCH) -cne $env:EXPECTED_ARCH) { throw 'Go is not native for this runner' }
-      - run: go test ./cmd/... ./internal/... ./examples/...
-      - run: powershell -NoProfile -File scripts/test_install_windows.ps1
+      - name: Verify native macOS architecture
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          test "$(uname -m)" = arm64
+          test "$(go env GOHOSTARCH)" = arm64
+          test "$(go env GOARCH)" = arm64
+      - if: runner.os == 'Windows'
+        run: go test ./cmd/... ./internal/... ./examples/...
+      - if: runner.os == 'Windows'
+        run: powershell -NoProfile -File scripts/test_install_windows.ps1
+      - if: runner.os == 'macOS'
+        run: go test ./internal/transport ./internal/proxy
 
   pages:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [verify, windows, required-check-compatibility]
+    needs: [verify, native, required-check-compatibility]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -97,7 +112,7 @@ jobs:
 
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [verify, windows, required-check-compatibility]
+    needs: [verify, native, required-check-compatibility]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
