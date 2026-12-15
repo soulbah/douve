@@ -3,7 +3,9 @@ package examples_test
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"example.com/douve/internal/policy"
@@ -28,12 +30,35 @@ func loadProfile(t *testing.T, name string) (*policy.Config, *policy.Engine) {
 		t.Fatalf("load %s: %v", name, err)
 	}
 	var catalog []policy.Tool
-	for _, name := range candidateTools {
-		catalog = append(catalog, policy.Tool{Name: name, InputSchema: json.RawMessage(`{"type":"object"}`)})
+	snapshots := map[string]string{
+		"actions_list":        "actions_list.json",
+		"actions_get":         "actions_get.json",
+		"actions_run_trigger": "actions_run_trigger.json",
+		"get_job_logs":        "get_job_logs_actions.json",
+	}
+	githubProfile := strings.HasPrefix(name, "github-actions-") || name == "testdata/github-job-logs-opt-in.yaml"
+	for _, toolName := range candidateTools {
+		tool := policy.Tool{Name: toolName, InputSchema: json.RawMessage(`{"type":"object"}`)}
+		if snapshot, ok := snapshots[toolName]; ok && githubProfile {
+			path := filepath.Join("..", "internal", "policy", "testdata", "github-actions-v2.3.0", snapshot)
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var captured policy.Tool
+			if err := json.Unmarshal(raw, &captured); err != nil {
+				t.Fatalf("decode %s: %v", path, err)
+			}
+			if captured.Name != toolName || len(captured.InputSchema) == 0 || len(captured.OutputSchema) == 0 {
+				t.Fatalf("incomplete or unexpected catalog snapshot: %s", path)
+			}
+			tool = captured
+		}
+		catalog = append(catalog, tool)
 	}
 	engine, err := policy.New(config, catalog)
 	if err != nil {
-		t.Fatalf("compile synthetic catalog: %v", err)
+		t.Fatalf("compile catalog for %s: %v", name, err)
 	}
 	return config, engine
 }
@@ -45,8 +70,8 @@ func TestProfileAllowlists(t *testing.T) {
 	}{
 		{"kubernetes.yaml", []string{"pods_list_in_namespace", "pods_log", "resources_get"}},
 		{"grafana.yaml", []string{"query_loki_logs", "query_prometheus"}},
-		{"github-actions-build.yaml", []string{"actions_list", "actions_get", "actions_run_trigger"}},
-		{"github-actions-run.yaml", []string{"actions_list", "actions_get"}},
+		{"github-actions-dispatch.yaml", []string{"actions_list", "actions_get", "actions_run_trigger"}},
+		{"github-actions-read-only.yaml", []string{"actions_list", "actions_get"}},
 		{"testdata/github-job-logs-opt-in.yaml", []string{"get_job_logs"}},
 		{"helm-diff.yaml", []string{"helm_diff"}},
 	}
@@ -85,33 +110,37 @@ func TestProfileCalls(t *testing.T) {
 		{"grafana.yaml", "query_prometheus", "bounded metrics", `{"datasourceUid":"example-prometheus","expr":"sum(up{namespace=\"example\"})","startTime":"now-1h","endTime":"now","stepSeconds":60,"queryType":"range"}`, true},
 		{"grafana.yaml", "query_prometheus", "different expression", `{"datasourceUid":"example-prometheus","expr":"up","startTime":"now-1h","endTime":"now","stepSeconds":60,"queryType":"range"}`, false},
 		{"grafana.yaml", "query_prometheus", "small step", `{"datasourceUid":"example-prometheus","expr":"sum(up{namespace=\"example\"})","startTime":"now-1h","endTime":"now","stepSeconds":1,"queryType":"range"}`, false},
-		{"github-actions-build.yaml", "actions_list", "workflow runs", `{"owner":"example-org","repo":"example-repo","method":"list_workflow_runs","resource_id":"validation.yml","page":1,"perPage":30}`, true},
-		{"github-actions-build.yaml", "actions_list", "artifact listing", `{"owner":"example-org","repo":"example-repo","method":"list_workflow_run_artifacts","resource_id":"validation.yml","page":1,"perPage":30}`, false},
-		{"github-actions-build.yaml", "actions_get", "approved run", `{"owner":"example-org","repo":"example-repo","method":"get_workflow_run","resource_id":"123456"}`, true},
-		{"github-actions-build.yaml", "actions_get", "raw logs url", `{"owner":"example-org","repo":"example-repo","method":"get_workflow_run_logs_url","resource_id":"123456"}`, false},
-		{"github-actions-build.yaml", "actions_get", "raw artifact", `{"owner":"example-org","repo":"example-repo","method":"download_workflow_run_artifact","resource_id":"123456"}`, false},
-		{"github-actions-build.yaml", "actions_get", "other run", `{"owner":"example-org","repo":"example-repo","method":"get_workflow_run","resource_id":"123457"}`, false},
-		{"github-actions-build.yaml", "get_job_logs", "text logs disabled", `{"owner":"example-org","repo":"example-repo","job_id":654321,"return_content":true,"tail_lines":200}`, false},
-		{"github-actions-build.yaml", "get_job_logs", "url only", `{"owner":"example-org","repo":"example-repo","job_id":654321,"return_content":false,"tail_lines":200}`, false},
-		{"github-actions-build.yaml", "get_job_logs", "other job", `{"owner":"example-org","repo":"example-repo","job_id":654322,"return_content":true,"tail_lines":200}`, false},
-		{"github-actions-build.yaml", "get_job_logs", "run mode", `{"owner":"example-org","repo":"example-repo","job_id":654321,"return_content":true,"tail_lines":200,"run_id":123456}`, false},
-		{"github-actions-build.yaml", "actions_run_trigger", "dispatch", `{"owner":"example-org","repo":"example-repo","method":"run_workflow","workflow_id":"validation.yml","ref":"main","inputs":{"environment":"staging","target":"example-chart","commit":"0123456789abcdef0123456789abcdef01234567"}}`, true},
-		{"github-actions-build.yaml", "actions_run_trigger", "cancel", `{"owner":"example-org","repo":"example-repo","method":"cancel_workflow_run","workflow_id":"validation.yml","ref":"main","inputs":{"environment":"staging","target":"example-chart","commit":"0123456789abcdef0123456789abcdef01234567"}}`, false},
-		{"github-actions-build.yaml", "actions_run_trigger", "rerun", `{"owner":"example-org","repo":"example-repo","method":"rerun_workflow_run","workflow_id":"validation.yml","ref":"main","inputs":{"environment":"staging","target":"example-chart","commit":"0123456789abcdef0123456789abcdef01234567"}}`, false},
-		{"github-actions-build.yaml", "actions_run_trigger", "rerun failed", `{"owner":"example-org","repo":"example-repo","method":"rerun_failed_jobs","workflow_id":"validation.yml","ref":"main","inputs":{"environment":"staging","target":"example-chart","commit":"0123456789abcdef0123456789abcdef01234567"}}`, false},
-		{"github-actions-build.yaml", "actions_run_trigger", "delete logs", `{"owner":"example-org","repo":"example-repo","method":"delete_workflow_run_logs","workflow_id":"validation.yml","ref":"main","inputs":{"environment":"staging","target":"example-chart","commit":"0123456789abcdef0123456789abcdef01234567"}}`, false},
-		{"github-actions-build.yaml", "actions_run_trigger", "wrong repository", `{"owner":"example-org","repo":"other","method":"run_workflow","workflow_id":"validation.yml","ref":"main","inputs":{"environment":"staging","target":"example-chart","commit":"0123456789abcdef0123456789abcdef01234567"}}`, false},
-		{"github-actions-build.yaml", "actions_run_trigger", "wrong workflow", `{"owner":"example-org","repo":"example-repo","method":"run_workflow","workflow_id":"deploy.yml","ref":"main","inputs":{"environment":"staging","target":"example-chart","commit":"0123456789abcdef0123456789abcdef01234567"}}`, false},
-		{"github-actions-build.yaml", "actions_run_trigger", "wrong ref", `{"owner":"example-org","repo":"example-repo","method":"run_workflow","workflow_id":"validation.yml","ref":"branch","inputs":{"environment":"staging","target":"example-chart","commit":"0123456789abcdef0123456789abcdef01234567"}}`, false},
-		{"github-actions-build.yaml", "actions_run_trigger", "unknown input", `{"owner":"example-org","repo":"example-repo","method":"run_workflow","workflow_id":"validation.yml","ref":"main","inputs":{"environment":"staging","target":"example-chart","commit":"0123456789abcdef0123456789abcdef01234567","extra":"x"}}`, false},
-		{"github-actions-build.yaml", "actions_run_trigger", "input type", `{"owner":"example-org","repo":"example-repo","method":"run_workflow","workflow_id":"validation.yml","ref":"main","inputs":{"environment":"staging","target":42,"commit":"0123456789abcdef0123456789abcdef01234567"}}`, false},
-		{"github-actions-build.yaml", "actions_run_trigger", "missing input", `{"owner":"example-org","repo":"example-repo","method":"run_workflow","workflow_id":"validation.yml","ref":"main","inputs":{"environment":"staging","target":"example-chart"}}`, false},
-		{"github-actions-build.yaml", "actions_run_trigger", "extra root field", `{"owner":"example-org","repo":"example-repo","method":"run_workflow","workflow_id":"validation.yml","ref":"main","run_id":123456,"inputs":{"environment":"staging","target":"example-chart","commit":"0123456789abcdef0123456789abcdef01234567"}}`, false},
-		{"github-actions-build.yaml", "actions_run_trigger", "wrong target", `{"owner":"example-org","repo":"example-repo","method":"run_workflow","workflow_id":"validation.yml","ref":"main","inputs":{"environment":"staging","target":"other","commit":"0123456789abcdef0123456789abcdef01234567"}}`, false},
-		{"github-actions-build.yaml", "actions_run_trigger", "bad sha", `{"owner":"example-org","repo":"example-repo","method":"run_workflow","workflow_id":"validation.yml","ref":"main","inputs":{"environment":"staging","target":"example-chart","commit":"0123"}}`, false},
-		{"github-actions-build.yaml", "actions_run_trigger", "production", `{"owner":"example-org","repo":"example-repo","method":"run_workflow","workflow_id":"validation.yml","ref":"main","inputs":{"environment":"production","target":"example-chart","commit":"0123456789abcdef0123456789abcdef01234567"}}`, false},
-		{"github-actions-run.yaml", "actions_run_trigger", "run cannot trigger", `{"owner":"example-org","repo":"example-repo","method":"run_workflow"}`, false},
-		{"github-actions-run.yaml", "get_job_logs", "run cannot read unbounded logs", `{"owner":"example-org","repo":"example-repo","job_id":654321,"return_content":true,"tail_lines":50}`, false},
+		{"github-actions-dispatch.yaml", "actions_list", "workflow runs", `{"owner":"example-org","repo":"example-repo","method":"list_workflow_runs","resource_id":"validation.yml","page":1,"perPage":30}`, true},
+		{"github-actions-dispatch.yaml", "actions_list", "artifact listing", `{"owner":"example-org","repo":"example-repo","method":"list_workflow_run_artifacts","resource_id":"validation.yml","page":1,"perPage":30}`, false},
+		{"github-actions-dispatch.yaml", "actions_get", "approved run", `{"owner":"example-org","repo":"example-repo","method":"get_workflow_run","resource_id":"123456"}`, true},
+		{"github-actions-dispatch.yaml", "actions_get", "raw logs url", `{"owner":"example-org","repo":"example-repo","method":"get_workflow_run_logs_url","resource_id":"123456"}`, false},
+		{"github-actions-dispatch.yaml", "actions_get", "raw artifact", `{"owner":"example-org","repo":"example-repo","method":"download_workflow_run_artifact","resource_id":"123456"}`, false},
+		{"github-actions-dispatch.yaml", "actions_get", "other run", `{"owner":"example-org","repo":"example-repo","method":"get_workflow_run","resource_id":"123457"}`, false},
+		{"github-actions-dispatch.yaml", "get_job_logs", "text logs disabled", `{"owner":"example-org","repo":"example-repo","job_id":654321,"return_content":true,"tail_lines":200}`, false},
+		{"github-actions-dispatch.yaml", "get_job_logs", "url only", `{"owner":"example-org","repo":"example-repo","job_id":654321,"return_content":false,"tail_lines":200}`, false},
+		{"github-actions-dispatch.yaml", "get_job_logs", "other job", `{"owner":"example-org","repo":"example-repo","job_id":654322,"return_content":true,"tail_lines":200}`, false},
+		{"github-actions-dispatch.yaml", "get_job_logs", "run mode", `{"owner":"example-org","repo":"example-repo","job_id":654321,"return_content":true,"tail_lines":200,"run_id":123456}`, false},
+		{"github-actions-dispatch.yaml", "actions_run_trigger", "dispatch", `{"owner":"example-org","repo":"example-repo","method":"run_workflow","workflow_id":"validation.yml","ref":"main","inputs":{"environment":"staging","target":"example-chart","commit":"0123456789abcdef0123456789abcdef01234567"}}`, true},
+		{"github-actions-dispatch.yaml", "actions_run_trigger", "cancel", `{"owner":"example-org","repo":"example-repo","method":"cancel_workflow_run","workflow_id":"validation.yml","ref":"main","inputs":{"environment":"staging","target":"example-chart","commit":"0123456789abcdef0123456789abcdef01234567"}}`, false},
+		{"github-actions-dispatch.yaml", "actions_run_trigger", "rerun", `{"owner":"example-org","repo":"example-repo","method":"rerun_workflow_run","workflow_id":"validation.yml","ref":"main","inputs":{"environment":"staging","target":"example-chart","commit":"0123456789abcdef0123456789abcdef01234567"}}`, false},
+		{"github-actions-dispatch.yaml", "actions_run_trigger", "rerun failed", `{"owner":"example-org","repo":"example-repo","method":"rerun_failed_jobs","workflow_id":"validation.yml","ref":"main","inputs":{"environment":"staging","target":"example-chart","commit":"0123456789abcdef0123456789abcdef01234567"}}`, false},
+		{"github-actions-dispatch.yaml", "actions_run_trigger", "delete logs", `{"owner":"example-org","repo":"example-repo","method":"delete_workflow_run_logs","workflow_id":"validation.yml","ref":"main","inputs":{"environment":"staging","target":"example-chart","commit":"0123456789abcdef0123456789abcdef01234567"}}`, false},
+		{"github-actions-dispatch.yaml", "actions_run_trigger", "wrong repository", `{"owner":"example-org","repo":"other","method":"run_workflow","workflow_id":"validation.yml","ref":"main","inputs":{"environment":"staging","target":"example-chart","commit":"0123456789abcdef0123456789abcdef01234567"}}`, false},
+		{"github-actions-dispatch.yaml", "actions_run_trigger", "wrong workflow", `{"owner":"example-org","repo":"example-repo","method":"run_workflow","workflow_id":"deploy.yml","ref":"main","inputs":{"environment":"staging","target":"example-chart","commit":"0123456789abcdef0123456789abcdef01234567"}}`, false},
+		{"github-actions-dispatch.yaml", "actions_run_trigger", "wrong ref", `{"owner":"example-org","repo":"example-repo","method":"run_workflow","workflow_id":"validation.yml","ref":"branch","inputs":{"environment":"staging","target":"example-chart","commit":"0123456789abcdef0123456789abcdef01234567"}}`, false},
+		{"github-actions-dispatch.yaml", "actions_run_trigger", "unknown input", `{"owner":"example-org","repo":"example-repo","method":"run_workflow","workflow_id":"validation.yml","ref":"main","inputs":{"environment":"staging","target":"example-chart","commit":"0123456789abcdef0123456789abcdef01234567","extra":"x"}}`, false},
+		{"github-actions-dispatch.yaml", "actions_run_trigger", "input type", `{"owner":"example-org","repo":"example-repo","method":"run_workflow","workflow_id":"validation.yml","ref":"main","inputs":{"environment":"staging","target":42,"commit":"0123456789abcdef0123456789abcdef01234567"}}`, false},
+		{"github-actions-dispatch.yaml", "actions_run_trigger", "missing input", `{"owner":"example-org","repo":"example-repo","method":"run_workflow","workflow_id":"validation.yml","ref":"main","inputs":{"environment":"staging","target":"example-chart"}}`, false},
+		{"github-actions-dispatch.yaml", "actions_run_trigger", "extra root field", `{"owner":"example-org","repo":"example-repo","method":"run_workflow","workflow_id":"validation.yml","ref":"main","run_id":123456,"inputs":{"environment":"staging","target":"example-chart","commit":"0123456789abcdef0123456789abcdef01234567"}}`, false},
+		{"github-actions-dispatch.yaml", "actions_run_trigger", "wrong target", `{"owner":"example-org","repo":"example-repo","method":"run_workflow","workflow_id":"validation.yml","ref":"main","inputs":{"environment":"staging","target":"other","commit":"0123456789abcdef0123456789abcdef01234567"}}`, false},
+		{"github-actions-dispatch.yaml", "actions_run_trigger", "bad sha", `{"owner":"example-org","repo":"example-repo","method":"run_workflow","workflow_id":"validation.yml","ref":"main","inputs":{"environment":"staging","target":"example-chart","commit":"0123"}}`, false},
+		{"github-actions-dispatch.yaml", "actions_run_trigger", "production", `{"owner":"example-org","repo":"example-repo","method":"run_workflow","workflow_id":"validation.yml","ref":"main","inputs":{"environment":"production","target":"example-chart","commit":"0123456789abcdef0123456789abcdef01234567"}}`, false},
+		{"github-actions-read-only.yaml", "actions_list", "approved workflow runs", `{"owner":"example-org","repo":"example-repo","method":"list_workflow_runs","resource_id":"validation.yml","page":1,"perPage":30}`, true},
+		{"github-actions-read-only.yaml", "actions_get", "approved run", `{"owner":"example-org","repo":"example-repo","method":"get_workflow_run","resource_id":"123456"}`, true},
+		{"github-actions-read-only.yaml", "actions_list", "other repository", `{"owner":"example-org","repo":"other","method":"list_workflow_runs","resource_id":"validation.yml","page":1,"perPage":30}`, false},
+		{"github-actions-read-only.yaml", "actions_get", "raw logs url", `{"owner":"example-org","repo":"example-repo","method":"get_workflow_run_logs_url","resource_id":"123456"}`, false},
+		{"github-actions-read-only.yaml", "actions_run_trigger", "read-only cannot trigger", `{"owner":"example-org","repo":"example-repo","method":"run_workflow"}`, false},
+		{"github-actions-read-only.yaml", "get_job_logs", "read-only cannot read unbounded logs", `{"owner":"example-org","repo":"example-repo","job_id":654321,"return_content":true,"tail_lines":50}`, false},
 		{"testdata/github-job-logs-opt-in.yaml", "get_job_logs", "approved text window", `{"owner":"example-org","repo":"example-repo","job_id":654321,"return_content":true,"tail_lines":200}`, true},
 		{"testdata/github-job-logs-opt-in.yaml", "get_job_logs", "url response", `{"owner":"example-org","repo":"example-repo","job_id":654321,"return_content":false,"tail_lines":200}`, false},
 		{"testdata/github-job-logs-opt-in.yaml", "get_job_logs", "omitted content flag", `{"owner":"example-org","repo":"example-repo","job_id":654321,"tail_lines":200}`, false},
@@ -146,7 +175,7 @@ func TestProfileCalls(t *testing.T) {
 }
 
 func TestGitHubLinkFieldsConfigured(t *testing.T) {
-	for _, file := range []string{"github-actions-build.yaml", "github-actions-run.yaml", "testdata/github-job-logs-opt-in.yaml"} {
+	for _, file := range []string{"github-actions-dispatch.yaml", "github-actions-read-only.yaml", "testdata/github-job-logs-opt-in.yaml"} {
 		t.Run(file, func(t *testing.T) {
 			config, _ := loadProfile(t, file)
 			_, redaction, _ := config.Settings()
@@ -159,31 +188,28 @@ func TestGitHubLinkFieldsConfigured(t *testing.T) {
 	}
 }
 
-func TestGitHubDocumentedInputSchemas(t *testing.T) {
-	config, _ := loadProfile(t, "github-actions-build.yaml")
-	// Input schema structure is from the v2.3.0 tool snapshot; the output
-	// schema and upstream execution are intentionally excluded.
-	const schema = `{"type":"object","properties":{"inputs":{"type":"object","properties":{}},"method":{"type":"string","enum":["run_workflow","rerun_workflow_run","rerun_failed_jobs","cancel_workflow_run","delete_workflow_run_logs"]},"owner":{"type":"string"},"ref":{"type":"string"},"repo":{"type":"string"},"run_id":{"type":"number"},"workflow_id":{"type":"string"}},"required":["method","owner","repo"]}`
-	const args = `{"owner":"example-org","repo":"example-repo","method":"run_workflow","workflow_id":"validation.yml","ref":"main","inputs":{"environment":"staging","target":"example-chart","commit":"0123456789abcdef0123456789abcdef01234567"}}`
-	engine, err := policy.New(config, []policy.Tool{{Name: "actions_run_trigger", InputSchema: json.RawMessage(schema)}})
-	if err != nil {
-		t.Fatalf("compile documented input schema: %v", err)
+func TestGitHubProfileOutputs(t *testing.T) {
+	const run = `{"id":123456,"name":"validation","workflow_id":42,"run_number":1,"run_attempt":1,"status":"completed"}`
+	cases := []struct {
+		file, tool, valid, invalid string
+	}{
+		{"github-actions-read-only.yaml", "actions_list", `{"method":"list_workflow_runs","workflow_runs":{"total_count":0,"workflow_runs":[]}}`, `{"method":"list_workflow_runs","workflow_runs":{"total_count":"zero","workflow_runs":[]}}`},
+		{"github-actions-read-only.yaml", "actions_get", `{"method":"get_workflow_run","workflow_run":` + run + `}`, `{"method":"get_workflow_run","workflow_run":{}}`},
+		{"github-actions-read-only.yaml", "actions_get", `{"method":"get_workflow_run","workflow_run":{"id":123456,"name":"validation","workflow_id":42,"run_number":1,"run_attempt":1,"status":"completed","created_at":"2024-01-01T00:00:00Z"}}`, `{"method":"get_workflow_run","workflow_run":{"id":123456,"name":"validation","workflow_id":42,"run_number":1,"run_attempt":1,"status":"completed","created_at":"not-a-date"}}`},
+		{"github-actions-dispatch.yaml", "actions_list", `{"method":"list_workflow_runs","workflow_runs":{"total_count":0,"workflow_runs":[]}}`, `{"method":"list_workflow_runs","workflow_runs":{"total_count":"zero","workflow_runs":[]}}`},
+		{"github-actions-dispatch.yaml", "actions_get", `{"method":"get_workflow_run","workflow_run":` + run + `}`, `{"method":"get_workflow_run","workflow_run":{}}`},
+		{"github-actions-dispatch.yaml", "actions_run_trigger", `{"method":"run_workflow","dispatch":{"inputs":{},"message":"ok","ref":"main","status":"accepted","status_code":204,"workflow_id":"validation.yml","workflow_type":"workflow_file"}}`, `{"method":"run_workflow","dispatch":{"status_code":"invalid"}}`},
+		{"testdata/github-job-logs-opt-in.yaml", "get_job_logs", `{"job_id":654321,"logs_content":"synthetic","message":"ok","original_length":1}`, `{"job_id":654321,"logs_content":"synthetic"}`},
 	}
-
-	if err := engine.ValidateCall("actions_run_trigger", []byte(args)); err != nil {
-		t.Fatalf("documented input rejected: %v", err)
-	}
-}
-
-func TestGitHubDocumentedLogInputSchema(t *testing.T) {
-	config, _ := loadProfile(t, "testdata/github-job-logs-opt-in.yaml")
-	const schema = `{"type":"object","properties":{"failed_only":{"type":"boolean"},"job_id":{"type":"number"},"owner":{"type":"string"},"repo":{"type":"string"},"return_content":{"type":"boolean"},"run_id":{"type":"number"},"tail_lines":{"type":"number","default":500}},"required":["owner","repo"]}`
-	const args = `{"owner":"example-org","repo":"example-repo","job_id":654321,"return_content":true,"tail_lines":200}`
-	engine, err := policy.New(config, []policy.Tool{{Name: "get_job_logs", InputSchema: json.RawMessage(schema)}})
-	if err != nil {
-		t.Fatalf("compile documented input schema: %v", err)
-	}
-	if err := engine.ValidateCall("get_job_logs", []byte(args)); err != nil {
-		t.Fatalf("documented input rejected: %v", err)
+	for _, tc := range cases {
+		t.Run(tc.file+"/"+tc.tool, func(t *testing.T) {
+			_, engine := loadProfile(t, tc.file)
+			if err := engine.ValidateOutput(tc.tool, []byte(tc.valid)); err != nil {
+				t.Fatalf("valid output rejected: %v", err)
+			}
+			if err := engine.ValidateOutput(tc.tool, []byte(tc.invalid)); err == nil {
+				t.Fatal("invalid output accepted")
+			}
+		})
 	}
 }

@@ -1,117 +1,117 @@
-# Integration examples
+# Example policies and local fixtures
 
+These are synthetic starting points, not deployable defaults. Do not connect
+them to real infrastructure. Douve is not yet an assembled guard, does not
+sanitize responses, and has no `mcp-guard` executable. The future CLI is
+expected to accept an optional policy through `--config <path>`; it cannot yet
+enforce these files end to end.
 
+Without a policy, the planned minimal mode does not apply business restrictions
+to discovered tools and is **not** a read-only mode. When a policy is loaded,
+an absent or empty tool allowlist authorizes no tools. Select and review a
+policy deliberately rather than relying on the absence of one.
 
-## Profiles
+| File | Intended access | Important boundary |
+| --- | --- | --- |
+| `kubernetes.yaml` | Selected reads in one namespace | Constraints apply to requests, not to the contents of logs or objects. |
+| `grafana.yaml` | Selected Loki and Prometheus queries | Results can contain untrusted content and sensitive queries. |
+| `github-actions-read-only.yaml` | Selected workflow and run observations | No dispatch, cancel, rerun, delete or raw artifact tool. |
+| `github-actions-dispatch.yaml` | The same observations and one workflow dispatch | Owner, repo, workflow, ref, run ID and closed inputs are fixed. A valid SHA is not proof of trust. |
+| `helm-diff.yaml` | `helm_diff` for one synthetic target and a full lowercase SHA | A policy is not the adapter, Git authorization or Kubernetes RBAC. |
 
-| File | Intended scope | Important restriction |
-|---|---|---|
-| `kubernetes.yaml` | Pods, bounded logs, named deployments/statefulsets in `example` | No cluster selector, secrets, exec, proxy, or writes. Use one host-approved context; the server's `pods_list` is all-namespaces, so the profile uses `pods_list_in_namespace`. |
-| `grafana.yaml` | Two fixed queries, two synthetic datasource UIDs, the last hour | Fixed query strings prevent arbitrary LogQL/PromQL and namespace changes. Tenant and datasource access must also be restricted by Grafana and the backend. |
-| `github-actions-build.yaml` | One workflow's runs, one run, one dispatch | Owner, repo, workflow, ref, run ID and closed inputs are fixed. A valid SHA is not proof of trust. |
-| `github-actions-run.yaml` | The same read-only Actions observations | No dispatch, cancel, rerun, delete or raw artifact tool. |
-| `helm-diff.yaml` | `helm_diff` for one synthetic target and a full lowercase SHA | A policy is not the adapter, Git authorization or Kubernetes RBAC. BUILD only, and only after the adapter and all activation gates are validated. |
+The fixed run ID is not a range: its numeric shape does not establish that it
+belongs to the allowed workflow. GitHub's pinned `actions_get` and
+`actions_list` tools expose discriminators, so policies constrain `method` as
+well as the repository and resource. The dispatch policy accepts only
+`run_workflow`; it does not permit cancel, rerun or delete. A workflow must
+constrain its own execution and validate the revision it receives.
 
-The run ID is intentionally fixed, not a range: an ID's numeric shape
-does not prove it belongs to an approved workflow. Updating it requires an
-approved host-controlled policy change. The profile does not make an
-allowlisted `main` workflow safe: independently authorize the tested commit,
-protect the workflow definition, constrain dispatch inputs, runners and
-credentials, and review automatic push/PR triggers. A protected workflow ref
-does not make the checked-out code trustworthy. Never execute untrusted code
-with privileged CI credentials.
+The GitHub examples are checked against the pinned `github/github-mcp-server`
+v2.3.0 catalog snapshots in `internal/policy/testdata/github-actions-v2.3.0`.
+The tests exercise the policy engine against both input and output schemas; the
+engine supports a bounded subset of local references and `date-time`. Schema validation
+does not prove that a response belongs to a particular request, remove secrets,
+or make returned text and links safe. Configured sensitive fields do not yet
+sanitize responses; a guard must protect every supported representation or
+refuse it. Recheck tool contracts on any upstream upgrade. See
+`internal/policy/README.md` for the supported schema subset.
 
-The GitHub profiles request protection of `logs_url`, `download_url`,
-`archive_download_url` and `artifacts_url`; this is **configuration only**.
-The existing policy package does not sanitize responses. A completed guard
-must remove/mask sensitive references in all supported representations or
-refuse the complete response, including when output-schema validation would
-fail. It must also block unexpected capability-bearing links rather than assume
-these field names cover every case. `get_job_logs` is deliberately excluded:
-in the pinned server, `tail_lines` limits retained lines, but the server
-[downloads and reads the whole log](https://github.com/github/github-mcp-server/blob/c6b62954c062b3ad779f4e208716e09cb4a723e0/pkg/github/actions.go)
-using a [ring buffer](https://github.com/github/github-mcp-server/blob/c6b62954c062b3ad779f4e208716e09cb4a723e0/pkg/buffer/buffer.go)
-with lines up to 10 MiB. The download uses `http.Get` without the call context;
-a Guard response cap is not an upstream download or timeout bound. Only
-reconsider logs after independently enforcing and validating source byte,
-time and memory limits, output protection, and direct API/download restrictions.
-The downstream CI must
-publish sanitized text without raw Secrets, sensitive values or raw artifacts.
+The other policy examples were based on the public Kubernetes MCP Server
+[v0.2.0](https://github.com/containers/kubernetes-mcp-server/tree/9d0816dbade31431162922a6513c78d78791b559)
+and Grafana MCP
+[v2.7.0](https://github.com/grafana/mcp-grafana/tree/3b2c782299dd8b96e71756b6960801525dc559d7)
+contracts, but their tests use synthetic open schemas rather than actual
+discovery. These references are not supply-chain approval; review licenses,
+vulnerabilities, provenance and artifact digests before installation.
 
-`testdata/github-job-logs-opt-in.yaml` is a synthetic **test-only** policy for
-an explicitly bounded upstream source: it permits one repository and job,
-requires `return_content: true` and a 1–200 line window, and excludes raw
-downloads and all other tools. Its presence does not enable the capability.
-The source must independently enforce an approved maximum transfer size,
-per-line and total memory limits, and a real download deadline/cancellation;
-the pinned GitHub server does not establish these guarantees. The policy's
-`max_response_bytes` and `call_timeout` apply only when enforced by a
-completed Guard; they do not bound work already occurring inside an upstream
-server. Verify all controls, schema compatibility and safe handling of every
-response representation before an operator considers enabling this policy.
+`get_job_logs` is absent from both GitHub policies. The pinned server downloads
+the entire upstream log before keeping a bounded tail, so the future guard's
+response limit cannot bound that download. The test-only
+`testdata/github-job-logs-opt-in.yaml` illustrates explicit authorization, not
+a safe default. Enable it only with independently verified upstream transfer
+and memory limits, per-line limits, real deadlines and cancellation, and
+network, identity and content controls. The future response limit and timeout
+cannot bound work already happening upstream. Raw artifact and log URLs are not
+safe paths to follow automatically.
 
-An operator must replace every synthetic constant with an approved value in a
-host-owned policy, validate the actual discovered schemas and identity scopes,
-and protect policies, binaries, credentials and environment from the sandbox.
-Do not use these examples as supplied in a live system. Policy is only one
-layer: Kubernetes RBAC must deny Secrets, mutation, exec, attach, port-forward,
-proxies, token creation and RBAC changes; Grafana IAM and datasource tenancy
-must enforce the approved scope; GitHub and CI must enforce their own scopes.
-Do not rely on read-only tool annotations or server flags as authorization.
-Logs and Kubernetes workload objects can still contain secrets or sensitive
-business data. Redaction is best-effort, not proof that data is safe to send to
-a remote model.
+## Before any future activation
 
-## Upstream versions and compatibility
+- Replace all synthetic identifiers, verify policies against the actual upstream
+  catalog, and test allowed and rejected cases in a non-production environment.
+- Use separate least-privilege upstream identities for the capabilities granted;
+  enforce repository permissions, Kubernetes RBAC and credential scopes
+  independently. Protect policy files, credentials, binaries and their update
+  paths against unauthorized changes. Deny unauthorized cluster mutations,
+  secret access, exec, proxy and privilege changes; restrict datasource tenancy.
+- Restrict network routes and process access externally, including egress and
+  access to local credentials. A policy alone is not network isolation.
+- Treat tool results, logs, dashboard queries and links as untrusted. Do not
+  expose raw artifact paths or follow returned URLs automatically. Validate
+  redaction, response-size limits and failure handling end to end first.
+- Constrain CI triggers, runners, credentials and workflow inputs separately.
+  Never execute untrusted code with privileged CI credentials. A commit SHA,
+  schema or tool allowlist does not establish that code, output or an execution
+  is safe.
 
-Public sources inspected on 2026-12-15; version references are not an
-installation or a supply-chain approval:
+## Optional Helm adapter
 
-| Component | Source revision | Evidence |
-|---|---|---|
-| Kubernetes MCP Server v0.2.0 | [`9d0816dbade31431162922a6513c78d78791b559`](https://github.com/containers/kubernetes-mcp-server/tree/9d0816dbade31431162922a6513c78d78791b559) | [Tool parameters and configuration](https://github.com/containers/kubernetes-mcp-server/blob/9d0816dbade31431162922a6513c78d78791b559/README.md); the v0.2.0 server uses host TOML configuration for `read_only`, not a `--read-only` CLI flag. |
-| Grafana MCP v2.7.0 | [`3b2c782299dd8b96e71756b6960801525dc559d7`](https://github.com/grafana/mcp-grafana/tree/3b2c782299dd8b96e71756b6960801525dc559d7) | [Loki parameters](https://github.com/grafana/mcp-grafana/blob/3b2c782299dd8b96e71756b6960801525dc559d7/tools/loki.go), [Prometheus parameters](https://github.com/grafana/mcp-grafana/blob/3b2c782299dd8b96e71756b6960801525dc559d7/tools/prometheus.go). |
-| GitHub MCP Server v2.3.0 | [`c6b62954c062b3ad779f4e208716e09cb4a723e0`](https://github.com/github/github-mcp-server/tree/c6b62954c062b3ad779f4e208716e09cb4a723e0) | [Actions schemas](https://github.com/github/github-mcp-server/tree/c6b62954c062b3ad779f4e208716e09cb4a723e0/pkg/github/__toolsnaps__) and [implementation](https://github.com/github/github-mcp-server/blob/c6b62954c062b3ad779f4e208716e09cb4a723e0/pkg/github/actions.go). |
-| Helm Diff v3.15.16 | [`78bca1c5b52b88c7aa5e5de6311901a973b06d7c`](https://github.com/databus23/helm-diff/tree/78bca1c5b52b88c7aa5e5de6311901a973b06d7c) | [Local diff and merge options](https://github.com/databus23/helm-diff/blob/78bca1c5b52b88c7aa5e5de6311901a973b06d7c/README.md). |
+`helm-diff.yaml` is only a policy example. Do not register an adapter until its
+own activation gates are implemented and verified: authorized revision and
+checkout, isolated execution, allowlisted commands and paths, bounded resources
+and output, secret-safe errors, and independent Git and Kubernetes permissions.
+Those controls do not yet exist here.
 
-At base `cebf25a`, the policy engine rejects upstream `format` and `$ref`. In
-particular, GitHub v2.3.0 Actions output schemas contain these keywords; catalog
-construction therefore fails closed until safely supported. Do not strip or
-weaken the upstream schemas. Actual discovery, schema compatibility,
-sanitization and invocation with these versions remain unverified. Review
-licenses, vulnerabilities, release provenance and checksums for every
-approved executable before installation, and pin the actual artifact digest,
-not merely a mutable tag.
+The local chart fixture needs no credentials or cluster. With Helm installed,
+no credentials or cluster access, and trusted plugins and dependencies only,
+the following commands render locally; `helm lint` also checks chart structure.
+This is not evidence that an adapter, RBAC, network isolation or production
+rendering is safe:
 
-## Local Ansible validation
+```sh
+helm lint examples/testdata/chart
+helm template synthetic examples/testdata/chart
+```
 
-`ansible/validate.yml` is a synthetic, non-mutating assertion playbook using
-`localhost`, local connection, no facts and no privilege escalation. With an
-approved, pinned Ansible installation, an isolated non-root sandbox, no
-credentials or external network, and only trusted plugins/configuration:
+Server-side dry runs, plugins, lookups, dependencies and template functions can
+contact infrastructure or execute code. Do not use them with untrusted charts.
+For local comparison, verify the Helm Diff plugin and Helm versions together;
+its `helm diff local` values apply to both charts. If values differ, render
+separately and compare protected outputs. Client-side rendering does not model
+server admission or defaulting. Do not enable a connected adapter if its
+release-storage permissions would expose unrelated releases.
+
+## Ansible and synthetic inputs
+
+`ansible/validate.yml` is a synthetic local assertion playbook, not an MCP
+server. With a trusted Ansible installation and configuration, no credentials or
+external network, it can be checked without deploying:
 
 ```sh
 ansible-playbook -i localhost, --syntax-check examples/ansible/validate.yml
 ansible-playbook -i localhost, --check examples/ansible/validate.yml
 ```
 
-Syntax/check mode is not a security sandbox: loading Ansible configuration,
-plugins, lookups or an untrusted playbook can execute code. Do not run
-agent-controlled playbooks on the credentialed host or with production
-identities. No deployment, inventory discovery or remote host is included.
-
-## Evidence and limits
-
-`go test ./examples` exercises these policy files with the real policy engine
-and synthetic open input schemas, checking allows, denials, nested inputs,
-scope and configured link fields. The dispatch and log input schemas also
-reproduce the structure of the pinned snapshots, without output schemas. It does **not**
-exercise upstream servers, actual discovery/output schemas, forwarding, output
-redaction, RBAC, network isolation, CI execution or sandbox behavior. See
-[`docker-sandboxes.md`](docker-sandboxes.md) for the additional activation
-gates and local Helm workflow.
-
-On 2026-12-15, the synthetic chart passed local `helm lint` and `helm template`
-with Helm v3.14.3 and an isolated empty home. The installed Helm Diff v3.6.0 is
-not the pinned version, so `helm diff local` was not exercised. Ansible and
-`sbx` were unavailable; their example commands were not executed.
+Ansible plugins, lookups and playbooks can execute code; never run untrusted
+material on a privileged controller. The Go tests use synthetic catalogs and
+inputs, except for the pinned GitHub schema snapshots described above; no real
+service or infrastructure is contacted.

@@ -1,6 +1,6 @@
 # Douve
 
-Douve is the product name for a planned MCP guard. Its future CLI remains `mcp-guard`. This repository currently contains only the development foundation and a synthetic technical spike: **there is no guard, policy enforcement, or production-ready binary**.
+Douve is the product name for a planned MCP guard. Its future CLI remains `mcp-guard`. This repository contains development components, including a policy engine and bounded transport, but **there is no assembled guard or production-ready binary**.
 
 ## Get started
 
