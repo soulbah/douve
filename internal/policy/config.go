@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -141,8 +142,14 @@ func (c *Config) Environment(host []string) ([]string, error) {
 		return nil, ErrConfig
 	}
 	allowed := map[string]bool{"PATH": true, "HOME": true, "TMPDIR": true, "TMP": true, "TEMP": true, "LANG": true, "LANGUAGE": true}
+	if runtime.GOOS == "windows" {
+		allowed["SYSTEMROOT"] = true
+	}
 	if c != nil {
 		for _, name := range c.passEnv {
+			if runtime.GOOS == "windows" {
+				name = strings.ToUpper(name)
+			}
 			allowed[name] = true
 		}
 	}
@@ -151,7 +158,7 @@ func (c *Config) Environment(host []string) ([]string, error) {
 	if c != nil && len(c.privacy.PseudonymFields) != 0 {
 		for _, entry := range host {
 			name, value, ok := strings.Cut(entry, "=")
-			if ok && name == pseudonymKeyEnv {
+			if ok && sameEnvName(name, pseudonymKeyEnv) {
 				pseudonymKey = value
 			}
 		}
@@ -162,12 +169,22 @@ func (c *Config) Environment(host []string) ([]string, error) {
 	seen := map[string]bool{}
 	var result []string
 	for _, entry := range host {
+		// Windows may expose per-drive working directories as =C:=... entries.
+		// They are not ordinary environment variables and are not forwarded.
+		if runtime.GOOS == "windows" && len(entry) >= 4 && entry[0] == '=' && entry[2:4] == ":=" &&
+			(entry[1] >= 'A' && entry[1] <= 'Z' || entry[1] >= 'a' && entry[1] <= 'z') {
+			continue
+		}
 		name, value, ok := strings.Cut(entry, "=")
-		if !ok || !envName.MatchString(name) || seen[name] {
+		key := name
+		if runtime.GOOS == "windows" {
+			key = strings.ToUpper(name)
+		}
+		if !ok || !envName.MatchString(name) || seen[key] {
 			return nil, ErrConfig
 		}
-		seen[name] = true
-		if allowed[name] || strings.HasPrefix(name, "LC_") {
+		seen[key] = true
+		if allowed[key] || strings.HasPrefix(key, "LC_") {
 			if pseudonymKey != "" && strings.Contains(value, pseudonymKey) ||
 				rawPseudonymKey != "" && strings.Contains(value, rawPseudonymKey) {
 				return nil, ErrConfig

@@ -23,7 +23,10 @@ func publish(repo, head, tag, dist, notes string, resume bool) error {
 		filepath.Join(dist, "douve_"+version+"_darwin_arm64.tar.gz"),
 		filepath.Join(dist, "douve_"+version+"_linux_amd64.tar.gz"),
 		filepath.Join(dist, "douve_"+version+"_linux_arm64.tar.gz"),
+		filepath.Join(dist, "douve_"+version+"_windows_amd64.zip"),
+		filepath.Join(dist, "douve_"+version+"_windows_arm64.zip"),
 		filepath.Join(dist, "install.sh"),
+		filepath.Join(dist, "install.ps1"),
 		filepath.Join(dist, "SHA256SUMS"),
 	}
 	for _, file := range append(assets, notes) {

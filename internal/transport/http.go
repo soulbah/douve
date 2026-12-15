@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -54,7 +55,7 @@ func BearerFromEnvironment(name string, environment []string) (string, error) {
 	found := false
 	for _, entry := range environment {
 		key, item, ok := strings.Cut(entry, "=")
-		if ok && key == name {
+		if ok && (key == name || runtime.GOOS == "windows" && strings.EqualFold(key, name)) {
 			if found {
 				return "", ErrInvalidConfig
 			}

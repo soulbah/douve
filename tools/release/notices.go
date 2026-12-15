@@ -24,7 +24,7 @@ func writeNotices(output string) error {
 		return errors.New("unexpected Go version")
 	}
 	modules := map[string]module{}
-	for _, target := range [][2]string{{"darwin", "arm64"}, {"linux", "amd64"}, {"linux", "arm64"}} {
+	for _, target := range [][2]string{{"darwin", "arm64"}, {"linux", "amd64"}, {"linux", "arm64"}, {"windows", "amd64"}, {"windows", "arm64"}} {
 		cmd := exec.Command("go", "list", "-deps", "-json", "./cmd/douve")
 		cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS="+target[0], "GOARCH="+target[1], "GOWORK=off")
 		data, err := cmd.Output()

@@ -4,7 +4,7 @@ project_name: douve
 builds:
   - main: ./cmd/douve
     binary: douve
-    targets: [darwin_arm64, linux_amd64_v1, linux_arm64]
+    targets: [darwin_arm64, linux_amd64_v1, linux_arm64, windows_amd64_v1, windows_arm64]
     env:
       - CGO_ENABLED=0
       - GOWORK=off
@@ -15,6 +15,9 @@ builds:
 
 archives:
   - formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
     name_template: "douve_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     builds_info:
       mtime: "1970-01-01T00:00:00Z"
@@ -47,6 +50,7 @@ checksum:
   name_template: SHA256SUMS
   extra_files:
     - glob: install.sh
+    - glob: install.ps1
 
 snapshot:
   version_template: "{{ if .Env.DOUVE_SNAPSHOT_VERSION }}{{ .Env.DOUVE_SNAPSHOT_VERSION }}{{ else }}{{ .Version }}-snapshot{{ end }}"

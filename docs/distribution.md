@@ -1,6 +1,6 @@
 # Distribution and updates
 
-Douve runs as a standalone binary on macOS ARM64 and Linux AMD64/ARM64.
+Douve runs as a standalone binary on macOS ARM64, Linux AMD64/ARM64, and Windows AMD64/ARM64.
 
 ## Install
 
@@ -20,6 +20,20 @@ sh install.sh --version v2026.1215.1 --prefix "$HOME/.local"
 ```
 
 The installer checks `SHA256SUMS`, installs `bin/douve` atomically under the prefix, and keeps the selected archive with its documentation and notices in `share/douve`. It requires no authentication or sudo. The release checksum detects corruption but does not independently authenticate the script or archive.
+
+### Windows
+
+In PowerShell, download and inspect the installer before running it:
+
+```powershell
+Invoke-WebRequest https://soulbah.github.io/douve/install.ps1 -OutFile install.ps1
+Get-Content .\install.ps1
+.\install.ps1
+```
+
+The installer selects the native Windows AMD64 or ARM64 archive, verifies its SHA-256 checksum, and installs `douve.exe` under `%LOCALAPPDATA%\Programs\Douve` without administrator privileges. Add that directory to your user PATH to run `douve` by name. It does not change PATH automatically. To choose another release or destination, use `.\install.ps1 -Version v2026.1215.1 -InstallDir "$HOME\tools\douve"`. The selected release must contain a Windows archive; releases published before Windows support do not. Checksums are downloaded from the same release as the archive and do not independently authenticate either the installer or archive.
+
+Windows command transport starts executable files directly, without invoking a shell or interpreting `.cmd` or `.bat` scripts. On shutdown it closes standard input, then terminates the Windows Job Object and its remaining processes after the grace period.
 
 ## Build from source
 
@@ -41,9 +55,10 @@ go mod verify
 go run ./tools/release notices "$DOUVE_NOTICES"
 goreleaser release --snapshot --clean --skip=publish
 cp install.sh dist/install.sh
+cp install.ps1 dist/install.ps1
 ```
 
-The notice collector requires that exact Go version. GoReleaser builds with CGO disabled, trimmed paths and Git metadata disabled. It creates three archives and `SHA256SUMS`; the command above copies the installer alongside them. Archives contain the binary, documentation, example policies, and license and notice files for Douve, Go and linked modules. Douve is distributed under the [MIT License](../LICENSE); review the dependency terms separately.
+The notice collector requires that exact Go version. GoReleaser builds with CGO disabled, trimmed paths and Git metadata disabled. It creates three Unix tarballs, two Windows ZIP archives and `SHA256SUMS`; the commands above copy the installers alongside them. Archives contain the binary, documentation, example policies, and license and notice files for Douve, Go and linked modules. Douve is distributed under the [MIT License](../LICENSE); review the dependency terms separately.
 
 To check reproducibility, build the same checkout and toolchain twice and compare the resulting archives and `SHA256SUMS`. Reproducibility does not establish authenticity.
 
@@ -55,7 +70,7 @@ Use Conventional Commits for user-facing features (`feat`), fixes (`fix`) and ex
 go run ./tools/release preview
 ```
 
-CI checks pull requests and pushes to `main`; see [CONTRIBUTING.md](../CONTRIBUTING.md) for the contribution process. Protect `main` with pull requests and the `verify` check, prohibit direct pushes, and restrict bypasses. The existing required `promotion` check is temporarily retained as a compatibility check without a source-branch restriction; remove it from branch protection before removing the compatibility job. Verify rules and repository plan support before relying on them.
+CI checks pull requests and pushes to `main`, including native Windows AMD64 and ARM64 jobs; see [CONTRIBUTING.md](../CONTRIBUTING.md) for the contribution process. Protect `main` with pull requests and the `verify` and Windows checks, prohibit direct pushes, and restrict bypasses. The existing required `promotion` check is temporarily retained as a compatibility check without a source-branch restriction; remove it from branch protection before removing the compatibility job. Verify rules and repository plan support before relying on them.
 
 Only a successful `main` push workflow can publish, using the same checked revision. Releases are serialized; reruns resume an incomplete draft, and published releases are not recreated. A later main push includes unreleased commits if an older workflow is superseded. No version commit or automatic back-merge is created. Tags and GitHub Releases are created only by that job. If an older run created a tag or draft but did not publish it, rerun that workflow first, then rerun the latest main workflow.
 

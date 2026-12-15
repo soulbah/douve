@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -67,6 +68,9 @@ func TestPrivacyUpstream(t *testing.T) {
 func TestPrivacyCLIAndStdio(t *testing.T) {
 	dir := t.TempDir()
 	binary := filepath.Join(dir, "douve")
+	if runtime.GOOS == "windows" {
+		binary += ".exe"
+	}
 	build := exec.Command("go", "build", "-o", binary, "../../cmd/douve")
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build synthetic CLI: %v: %s", err, output)

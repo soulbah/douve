@@ -101,7 +101,7 @@ fi
 	if err := os.Mkdir(dist, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"douve_2026.1215.2_darwin_arm64.tar.gz", "douve_2026.1215.2_linux_amd64.tar.gz", "douve_2026.1215.2_linux_arm64.tar.gz", "install.sh", "SHA256SUMS"} {
+	for _, name := range []string{"douve_2026.1215.2_darwin_arm64.tar.gz", "douve_2026.1215.2_linux_amd64.tar.gz", "douve_2026.1215.2_linux_arm64.tar.gz", "douve_2026.1215.2_windows_amd64.zip", "douve_2026.1215.2_windows_arm64.zip", "install.sh", "install.ps1", "SHA256SUMS"} {
 		if err := os.WriteFile(filepath.Join(dist, name), []byte("fixture"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -129,7 +129,7 @@ fi
 	if err != nil || !strings.Contains(string(data), "handle failure") || strings.Contains(string(data), "add option") {
 		t.Fatalf("second release includes old changes: %v", err)
 	}
-	for _, name := range []string{"douve_2026.1215.3_darwin_arm64.tar.gz", "douve_2026.1215.3_linux_amd64.tar.gz", "douve_2026.1215.3_linux_arm64.tar.gz"} {
+	for _, name := range []string{"douve_2026.1215.3_darwin_arm64.tar.gz", "douve_2026.1215.3_linux_amd64.tar.gz", "douve_2026.1215.3_linux_arm64.tar.gz", "douve_2026.1215.3_windows_amd64.zip", "douve_2026.1215.3_windows_arm64.zip"} {
 		if err := os.WriteFile(filepath.Join(dist, name), []byte("fixture"), 0o600); err != nil {
 			t.Fatal(err)
 		}

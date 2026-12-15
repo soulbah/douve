@@ -28,7 +28,7 @@ curl -fsSL https://soulbah.github.io/douve/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-[Installation options and source builds](docs/distribution.md) for macOS ARM64 and Linux AMD64/ARM64.
+[Installation options and source builds](docs/distribution.md) for macOS ARM64, Linux AMD64/ARM64, and Windows AMD64/ARM64.
 
 ## Give your agent access to logs
 

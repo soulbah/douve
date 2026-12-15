@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,6 +31,9 @@ func TestQualificationProcessRSS(t *testing.T) {
 	}
 	dir := t.TempDir()
 	binary := filepath.Join(dir, "douve")
+	if runtime.GOOS == "windows" {
+		binary += ".exe"
+	}
 	if err := exec.Command("go", "build", "-trimpath", "-o", binary, "../../cmd/douve").Run(); err != nil {
 		t.Fatalf("build synthetic proxy: %v", err)
 	}
