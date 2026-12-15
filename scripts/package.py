@@ -64,9 +64,14 @@ def documentation_files():
     return [
         ROOT / "README.md",
         ROOT / "SECURITY.md",
-        *sorted((ROOT / "docs").glob("*.md")),
+        *(ROOT / "docs" / name for name in (
+            "distribution.md", "local-http.md", "privacy.md", "sanitizer.md", "upstream-http.md",
+        )),
         ROOT / "examples" / "README.md",
-        *sorted((ROOT / "examples").glob("*.yaml")),
+        *(ROOT / "examples" / name for name in (
+            "github-actions-dispatch.yaml", "github-actions-read-only.yaml", "grafana.yaml",
+            "helm-diff.yaml", "kubernetes.yaml", "privacy.yaml",
+        )),
     ]
 
 

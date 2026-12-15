@@ -41,6 +41,10 @@ files for Go and linked modules. Douve's own code has no selected license;
 these notices do not grant rights to it. Review all applicable dependency terms
 and distribution permissions before publishing.
 
+Archives include only an explicit list of documentation and examples. CI also
+rejects tracked planning and private instruction files, but runs after a push;
+review the complete history before making any repository public.
+
 To check reproducibility, build the same checkout and toolchain into two
 different empty directories, then compare their contents with `diff -r`.
 Reproducibility does not establish authenticity. Go, Python, the module proxy,

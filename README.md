@@ -83,7 +83,12 @@ may be rejected rather than forwarded.
 
 ## Explore
 
-
+- [Example policies](examples/README.md): synthetic allowlists and constraints.
+- [Privacy controls](docs/privacy.md): field projection, masking and pseudonyms.
+- [Upstream HTTP](docs/upstream-http.md) and [local HTTP](docs/local-http.md):
+  optional HTTP transports and their restrictions.
+- [Distribution and updates](docs/distribution.md): releases, installation,
+  builds and security updates.
 
 Douve has no selected license for its own code. Dependency notices do not
 grant rights to it; review distribution permissions before publishing.

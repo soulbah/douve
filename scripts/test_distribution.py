@@ -18,6 +18,46 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 class DistributionTests(unittest.TestCase):
+    def test_publication_rejects_internal_paths(self):
+        spec = importlib.util.spec_from_file_location("check_publication", ROOT / "scripts/check_publication.py")
+        check = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(check)
+        for path in ("AGENTS.md", "docs/AGENTS.md", ".github/copilot-instructions.md", ".github/skills/example/SKILL.md",
+                     "docs/development.md", "examples/docker-sandboxes.md", "docs/plans/feature.md"):
+            self.assertTrue(check.internal_path(path), path)
+        for path in ("README.md", "docs/distribution.md", ".github/workflows/ci.yml",
+                     "scripts/preview-release.mjs", "internal/policy/config.go"):
+            self.assertFalse(check.internal_path(path), path)
+
+    def test_packaging_omits_internal_documentation(self):
+        spec = importlib.util.spec_from_file_location("package", ROOT / "scripts/package.py")
+        package = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(package)
+        self.assertNotIn(ROOT / "docs/development.md", package.documentation_files())
+
+    def test_publication_rejects_removed_internal_history(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            env = dict(os.environ, GIT_AUTHOR_NAME="Example", GIT_COMMITTER_NAME="Example",
+                       GIT_AUTHOR_EMAIL="example@example.invalid", GIT_COMMITTER_EMAIL="example@example.invalid")
+            def git(*args):
+                return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *args],
+                                      cwd=directory, env=env, check=True, capture_output=True)
+
+            git("init", "-b", "main")
+            (directory / "README.md").write_text("Example\n")
+            git("add", "README.md")
+            git("commit", "-m", "docs: initialize")
+            command = [sys.executable, str(ROOT / "scripts/check_publication.py")]
+            self.assertEqual(subprocess.run(command, cwd=directory, capture_output=True).returncode, 0)
+            (directory / "AGENTS.md").write_text("Synthetic internal instruction\n")
+            git("add", "AGENTS.md")
+            git("commit", "-m", "docs: add instruction")
+            (directory / "AGENTS.md").unlink()
+            git("add", "-u")
+            git("commit", "-m", "docs: remove instruction")
+            self.assertNotEqual(subprocess.run(command, cwd=directory, capture_output=True).returncode, 0)
+
     def test_packaged_documentation_links_resolve(self):
         spec = importlib.util.spec_from_file_location("package", ROOT / "scripts/package.py")
         package = importlib.util.module_from_spec(spec)
