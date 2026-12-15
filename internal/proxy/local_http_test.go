@@ -3,6 +3,8 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -364,6 +366,54 @@ func TestLocalHTTPToHTTPUpstreamAndCancellation(t *testing.T) {
 	case <-closeFinished:
 	case <-time.After(5 * time.Second):
 		t.Fatal("downstream call did not stop with the proxy")
+	}
+}
+
+func TestLocalHTTPWithHTTPUpstreamAndPrivacy(t *testing.T) {
+	key := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("x", 32)))
+	var leaked atomic.Bool
+	upstream, calls := syntheticHTTPServer(t, true, func(_ http.ResponseWriter, r *http.Request, _ string, _ json.RawMessage) bool {
+		if strings.Contains(fmt.Sprint(r.Header), localTestBearer) || strings.Contains(fmt.Sprint(r.Header), key) {
+			leaked.Store(true)
+		}
+		return false
+	})
+	config, err := policy.Load(strings.NewReader(`version: 1
+tools: {allow: [business]}
+privacy:
+  allow_fields: [customer_id, email, status]
+  mask_fields: [email]
+  pseudonym_fields: [customer_id]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	options := httpOptions(upstream.URL, config)
+	options.HostEnv = append(options.HostEnv, "DOUVE_PSEUDONYM_KEY="+key)
+	endpoint, stderr, _, _ := startLocalHTTPProxy(t, options)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	client := mcp.NewClient(&mcp.Implementation{Name: "synthetic", Version: "test"}, &mcp.ClientOptions{
+		Capabilities: &mcp.ClientCapabilities{}, MultiRoundTrip: &mcp.MultiRoundTripOptions{Disabled: true},
+	})
+	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{
+		Endpoint: endpoint, HTTPClient: &http.Client{Transport: localAuthTransport{http.DefaultTransport}},
+		MaxRetries: -1, DisableStandaloneSSE: true,
+	}, &mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
+	if err != nil {
+		t.Fatal("local HTTP initialization failed")
+	}
+	defer session.Close()
+	result := callProxyTool(t, session, "business", map[string]any{})
+	body := encodedResult(t, result)
+	if result.IsError || !strings.HasPrefix(structuredString(t, result, "customer_id"), "pseudonym:") ||
+		structuredString(t, result, "email") != "[REDACTED]" || calls.Load() != 1 || leaked.Load() {
+		t.Fatal("local HTTP did not preserve upstream privacy protections")
+	}
+	for _, private := range []string{"synthetic-customer-789", "person@example.test", "synthetic-hidden-value", key, localTestBearer, syntheticBearer} {
+		if strings.Contains(body, private) || strings.Contains(stderr.String(), private) {
+			t.Fatal("local HTTP exposed protected data or credentials")
+		}
 	}
 }
 
