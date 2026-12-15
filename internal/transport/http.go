@@ -117,7 +117,6 @@ func (t *HTTP) Connect(ctx context.Context) (mcp.Connection, error) {
 		Proxy:                  nil,
 		DialContext:            (&net.Dialer{Timeout: t.Timeout}).DialContext,
 		TLSHandshakeTimeout:    t.Timeout,
-		ResponseHeaderTimeout:  t.Timeout,
 		MaxResponseHeaderBytes: maxHTTPHeaders,
 		DisableCompression:     true,
 		DisableKeepAlives:      true,

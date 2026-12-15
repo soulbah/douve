@@ -585,8 +585,9 @@ func TestHTTPProxyWithoutAuthentication(t *testing.T) {
 func TestHTTPProxyTimeoutAndConcurrency(t *testing.T) {
 	started := make(chan struct{})
 	cancelled := make(chan struct{})
+	var intercepted atomic.Int32
 	server, calls := syntheticHTTPServer(t, true, func(w http.ResponseWriter, r *http.Request, method string, _ json.RawMessage) bool {
-		if method != "tools/call" {
+		if method != "tools/call" || intercepted.Add(1) != 1 {
 			return false
 		}
 		close(started)
@@ -622,6 +623,10 @@ func TestHTTPProxyTimeoutAndConcurrency(t *testing.T) {
 	case <-cancelled:
 	case <-time.After(2 * time.Second):
 		t.Fatal("HTTP cancellation did not reach the server")
+	}
+	after := callProxyTool(t, session, "echo", map[string]any{"value": "after-timeout"})
+	if after.IsError || structuredString(t, after, "value") != "after-timeout" || calls.Load() != 2 {
+		t.Fatal("session did not remain usable after the call timeout")
 	}
 }
 
