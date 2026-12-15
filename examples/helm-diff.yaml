@@ -1,0 +1,21 @@
+# Synthetic example; activation also requires the separate adapter and its controls.
+version: 1
+upstream:
+  pass_env: [KUBECONFIG]
+tools:
+  allow: [helm_diff]
+  constraints:
+    helm_diff:
+      type: object
+      additionalProperties: false
+      required: [target, commit]
+      properties:
+        target: {type: string, const: example-staging}
+        commit: {type: string, pattern: '^[a-f0-9]{40}$'}
+limits:
+  max_response_bytes: 1048576
+  max_request_bytes: 262144
+  max_depth: 64
+  max_concurrent_calls: 1
+  call_timeout: 60s
+audit: {enabled: true}

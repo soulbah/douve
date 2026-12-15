@@ -1,0 +1,38 @@
+# Synthetic example; see README.md before use.
+version: 1
+upstream:
+  pass_env: [KUBECONFIG]
+tools:
+  allow: [pods_list_in_namespace, pods_log, resources_get]
+  constraints:
+    pods_list_in_namespace:
+      type: object
+      additionalProperties: false
+      required: [namespace, limit]
+      properties:
+        namespace: {type: string, const: example}
+        limit: {type: integer, minimum: 1, maximum: 100}
+    pods_log:
+      type: object
+      additionalProperties: false
+      required: [namespace, name, tail]
+      properties:
+        namespace: {type: string, const: example}
+        name: {type: string, minLength: 1, maxLength: 253}
+        tail: {type: integer, minimum: 1, maximum: 200}
+    resources_get:
+      type: object
+      additionalProperties: false
+      required: [namespace, apiVersion, kind, name]
+      properties:
+        namespace: {type: string, const: example}
+        apiVersion: {type: string, const: apps/v1}
+        kind: {type: string, enum: [Deployment, StatefulSet]}
+        name: {type: string, minLength: 1, maxLength: 253}
+limits:
+  max_response_bytes: 1048576
+  max_request_bytes: 262144
+  max_depth: 64
+  max_concurrent_calls: 4
+  call_timeout: 60s
+audit: {enabled: true}

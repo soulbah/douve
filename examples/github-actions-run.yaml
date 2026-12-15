@@ -1,0 +1,36 @@
+# Synthetic example; see README.md before use.
+version: 1
+upstream:
+  pass_env: [GITHUB_PERSONAL_ACCESS_TOKEN]
+redaction:
+  sensitive_fields: [logs_url, download_url, archive_download_url, artifacts_url]
+tools:
+  allow: [actions_list, actions_get]
+  constraints:
+    actions_list:
+      type: object
+      additionalProperties: false
+      required: [owner, repo, method, resource_id, page, perPage]
+      properties:
+        owner: {type: string, const: example-org}
+        repo: {type: string, const: example-repo}
+        method: {type: string, const: list_workflow_runs}
+        resource_id: {type: string, const: validation.yml}
+        page: {type: integer, minimum: 1, maximum: 5}
+        perPage: {type: integer, minimum: 1, maximum: 30}
+    actions_get:
+      type: object
+      additionalProperties: false
+      required: [owner, repo, method, resource_id]
+      properties:
+        owner: {type: string, const: example-org}
+        repo: {type: string, const: example-repo}
+        method: {type: string, const: get_workflow_run}
+        resource_id: {type: string, const: "123456"}
+limits:
+  max_response_bytes: 1048576
+  max_request_bytes: 262144
+  max_depth: 64
+  max_concurrent_calls: 4
+  call_timeout: 60s
+audit: {enabled: true}

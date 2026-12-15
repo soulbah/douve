@@ -1,0 +1,17 @@
+---
+- name: Validate synthetic local configuration
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  vars:
+    service_name: example
+    replicas: 2
+  tasks:
+    - name: Check synthetic service settings
+      ansible.builtin.assert:
+        that:
+          - service_name == 'example'
+          - replicas is integer
+          - replicas >= 1
+          - replicas <= 3
