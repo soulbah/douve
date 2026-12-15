@@ -1,11 +1,11 @@
 # Douve
 
 Douve is an MCP stdio tool proxy with the `douve` CLI. It connects one
-host-configured upstream command to one downstream MCP client, applies an
-optional tool allowlist and request constraints, and sanitizes tool catalogs
-and results. It is still a development spike, not a production-ready security
-boundary; process isolation and access controls remain external
-responsibilities.
+host-configured upstream command or Streamable HTTP endpoint to one downstream
+MCP client, applies an optional tool allowlist and request constraints, and
+sanitizes tool catalogs and results. It is still a development spike, not a
+production-ready security boundary; process isolation and access controls
+remain external responsibilities.
 
 ## Build and use
 
@@ -46,4 +46,15 @@ Without `--config`, every discovered tool is eligible, so this mode is not
 read-only and has no business allowlist. With an explicit policy, `tools.allow`
 is an allowlist; an absent or empty list denies every tool. Catalogs and
 responses are still bounded and sanitized in either mode.
+
+Alternatively, an upstream can use Streamable HTTP. Authentication is optional;
+when needed, the host supplies a Bearer token in the explicitly named environment
+variable, never in the URL or command line:
+
+```sh
+./bin/douve --config examples/github-actions-read-only.yaml --auth-env MCP_TOKEN --url https://mcp.example.com/mcp
+```
+
+See [upstream HTTP](docs/upstream-http.md) for supported responses, restrictions,
+and security limitations. Use only a synthetic local server for development.
 

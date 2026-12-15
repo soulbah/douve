@@ -18,6 +18,8 @@ var version = "dev"
 
 type cliOptions struct {
 	configPath  string
+	url         string
+	authEnv     string
 	help        bool
 	showVersion bool
 }
@@ -44,7 +46,7 @@ func runWithIO(args []string, stdin io.ReadCloser, stdout io.WriteCloser, stderr
 		return 2
 	}
 	if options.help {
-		if options.showVersion || options.configPath != "" || hasSeparator {
+		if options.showVersion || options.configPath != "" || options.url != "" || options.authEnv != "" || hasSeparator {
 			fmt.Fprintln(stderr, "invalid command-line options")
 			return 2
 		}
@@ -52,15 +54,16 @@ func runWithIO(args []string, stdin io.ReadCloser, stdout io.WriteCloser, stderr
 		return 0
 	}
 	if options.showVersion {
-		if options.configPath != "" || hasSeparator {
+		if options.configPath != "" || options.url != "" || options.authEnv != "" || hasSeparator {
 			fmt.Fprintln(stderr, "invalid command-line options")
 			return 2
 		}
 		fmt.Fprintln(stdout, "douve "+productVersion)
 		return 0
 	}
-	if !hasSeparator || len(command) == 0 || command[0] == "" {
-		fmt.Fprintln(stderr, "an upstream command must follow --")
+	if (options.url == "" && (!hasSeparator || len(command) == 0 || command[0] == "" || options.authEnv != "")) ||
+		(options.url != "" && hasSeparator) {
+		fmt.Fprintln(stderr, "choose one upstream URL or a command following --")
 		writeUsage(stderr)
 		return 2
 	}
@@ -76,6 +79,8 @@ func runWithIO(args []string, stdin io.ReadCloser, stdout io.WriteCloser, stderr
 	if err := proxy.Run(ctx, proxy.Options{
 		Config:  config,
 		Command: command,
+		URL:     options.url,
+		AuthEnv: options.authEnv,
 		HostEnv: hostEnv,
 		Stdin:   stdin,
 		Stdout:  stdout,
@@ -137,7 +142,7 @@ func parseArgs(args []string) (cliOptions, []string, bool, error) {
 		flags = args[:separator]
 		command = args[separator+1:]
 	}
-	configSet := false
+	configSet, urlSet, authSet := false, false, false
 	for i := 0; i < len(flags); i++ {
 		arg := flags[i]
 		switch {
@@ -161,6 +166,28 @@ func parseArgs(args []string) (cliOptions, []string, bool, error) {
 				return cliOptions{}, nil, false, errors.New("--config requires a value")
 			}
 			options.configPath = value
+			i = next
+		case arg == "--url" || strings.HasPrefix(arg, "--url="):
+			if urlSet {
+				return cliOptions{}, nil, false, errors.New("duplicate option")
+			}
+			urlSet = true
+			value, next, ok := optionValue(flags, i, "--url")
+			if !ok {
+				return cliOptions{}, nil, false, errors.New("--url requires a value")
+			}
+			options.url = value
+			i = next
+		case arg == "--auth-env" || strings.HasPrefix(arg, "--auth-env="):
+			if authSet {
+				return cliOptions{}, nil, false, errors.New("duplicate option")
+			}
+			authSet = true
+			value, next, ok := optionValue(flags, i, "--auth-env")
+			if !ok {
+				return cliOptions{}, nil, false, errors.New("--auth-env requires a value")
+			}
+			options.authEnv = value
 			i = next
 		default:
 			return cliOptions{}, nil, false, errors.New("unknown option or missing -- separator")
@@ -191,6 +218,7 @@ func writeConfigError(w io.Writer, err error) {
 func writeUsage(w io.Writer) {
 	fmt.Fprintln(w, `Usage:
   douve [--config FILE] -- <server> [args...]
+  douve [--config FILE] [--auth-env NAME] --url URL
   douve check FILE
   douve check --help
   douve --version
@@ -200,6 +228,7 @@ Examples:
   douve check policy.yaml
   douve --config policy.yaml -- ./mcp-server --stdio
   douve -- ./mcp-server --stdio
+  douve --auth-env MCP_TOKEN --url https://mcp.example.com/mcp
 
 Without --config, all discovered tools are eligible and no business allowlist
 is applied; bounded sanitization still applies. With a policy, tools.allow is

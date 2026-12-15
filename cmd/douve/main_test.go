@@ -3,12 +3,22 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
+	"log"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"example.com/douve/internal/transport"
 )
 
 func TestVersionAndHelpOutput(t *testing.T) {
@@ -120,6 +130,14 @@ func TestInvalidCommandLinesFailWithoutExposingArguments(t *testing.T) {
 		{"--help", "--version"},
 		{"--help", "--", "server"},
 		{"--version", "--config", "SYNTHETIC_PRIVATE_PATH"},
+		{"--help", "--url", "SYNTHETIC_PRIVATE_PATH"},
+		{"--url"},
+		{"--url="},
+		{"--url", "first", "--url", "second"},
+		{"--auth-env"},
+		{"--auth-env", "FIRST", "--auth-env", "SECOND", "--url", "http://127.0.0.1"},
+		{"--auth-env", "TOKEN", "--", "server"},
+		{"--url", "SYNTHETIC_PRIVATE_PATH", "--", "server"},
 		{"--config", "SYNTHETIC_PRIVATE_PATH", "--", "server"},
 		{"SYNTHETIC_PRIVATE_PATH"},
 		{"--"},
@@ -133,6 +151,97 @@ func TestInvalidCommandLinesFailWithoutExposingArguments(t *testing.T) {
 				t.Fatalf("unexpected invalid-command result: code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 			}
 		})
+	}
+}
+
+func TestHTTPCLIConnectsWithHostBearer(t *testing.T) {
+	server := mcp.NewServer(&mcp.Implementation{Name: "synthetic", Version: "test"}, &mcp.ServerOptions{
+		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
+	})
+	server.AddTool(&mcp.Tool{Name: "echo", InputSchema: map[string]any{"type": "object"}}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "synthetic result"}}}, nil
+	})
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{JSONResponse: true})
+	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer synthetic-token-123" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	defer httpServer.Close()
+
+	proxyIn, clientOut, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientIn, proxyOut, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stderr := &bytes.Buffer{}
+	done := make(chan int, 1)
+	go func() {
+		done <- runWithIO([]string{"--auth-env", "SYNTHETIC_TOKEN", "--url", httpServer.URL},
+			proxyIn, proxyOut, stderr, []string{"SYNTHETIC_TOKEN=synthetic-token-123"}, "test", ctx)
+	}()
+	client := mcp.NewClient(&mcp.Implementation{Name: "synthetic-client", Version: "test"}, &mcp.ClientOptions{
+		Capabilities: &mcp.ClientCapabilities{}, MultiRoundTrip: &mcp.MultiRoundTripOptions{Disabled: true},
+	})
+	connectCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stop()
+	session, err := client.Connect(connectCtx, &transport.IO{
+		Reader: clientIn, Writer: clientOut,
+		Limits: transport.Limits{ReadBytes: 2 << 20, WriteBytes: 2 << 20, ReadDepth: 256, WriteDepth: 256},
+	}, nil)
+	if err != nil {
+		cancel()
+		_ = clientOut.Close()
+		_ = clientIn.Close()
+		t.Fatalf("connect to CLI: %v", err)
+	}
+	result, err := session.CallTool(connectCtx, &mcp.CallToolParams{Name: "echo", Arguments: map[string]any{}})
+	if err != nil || result.IsError {
+		t.Fatal("HTTP CLI tool call failed")
+	}
+	encoded, err := json.Marshal(result)
+	if err != nil || !strings.Contains(string(encoded), "synthetic result") {
+		t.Fatal("HTTP CLI did not return the useful result")
+	}
+	_ = session.Close()
+	select {
+	case code := <-done:
+		if code != 0 || strings.Contains(stderr.String(), "synthetic-token-123") || strings.Contains(stderr.String(), httpServer.URL) {
+			t.Fatal("HTTP CLI did not terminate safely")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("HTTP CLI did not stop after downstream closure")
+	}
+}
+
+func TestHTTPCLIRejectsUntrustedTLS(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		requests.Add(1)
+	}))
+	server.Config.ErrorLog = log.New(io.Discard, "", 0)
+	server.StartTLS()
+	defer server.Close()
+	emptyRoots := filepath.Join(t.TempDir(), "empty-roots.pem")
+	if err := os.WriteFile(emptyRoots, nil, 0600); err != nil {
+		t.Fatal("could not create synthetic trust file")
+	}
+	t.Setenv("SSL_CERT_FILE", emptyRoots)
+	t.Setenv("SSL_CERT_DIR", t.TempDir())
+	stdout := &writeBuffer{Buffer: &bytes.Buffer{}}
+	stderr := &bytes.Buffer{}
+	code := runWithIO([]string{"--auth-env", "TOKEN", "--url", server.URL},
+		failOnRead{t}, stdout, stderr, []string{"TOKEN=synthetic-token-123"}, "test", context.Background())
+	if code != 1 || requests.Load() != 0 || stdout.Len() != 0 ||
+		strings.Contains(stderr.String(), "synthetic-token-123") || strings.Contains(stderr.String(), server.URL) {
+		t.Fatal("untrusted TLS connection was not rejected safely")
 	}
 }
 

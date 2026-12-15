@@ -1,4 +1,4 @@
-// Package proxy assembles the policy, bounded stdio transports, and sanitizer
+// Package proxy assembles the policy, bounded transports, and sanitizer
 // into a single-upstream MCP tool proxy.
 package proxy
 
@@ -46,10 +46,12 @@ const (
 )
 
 // Options contains host-controlled settings. Command is an argv vector, never
-// shell text. HostEnv must be a snapshot supplied by the host application.
+// shell text. URL and AuthEnv are host-controlled. HostEnv is a trusted snapshot.
 type Options struct {
 	Config  *policy.Config
 	Command []string
+	URL     string
+	AuthEnv string
 	HostEnv []string
 	Stdin   io.ReadCloser
 	Stdout  io.WriteCloser
@@ -63,6 +65,7 @@ type runtimeConfig struct {
 	environment  []string
 	sanitizer    *sanitize.Sanitizer
 	auditEnabled bool
+	bearer       string
 }
 
 type auditLog struct {
@@ -87,19 +90,17 @@ func (a auditLog) event(event, reason, tool string, duration ...time.Duration) {
 	a.logger.Info("douve_event", attrs...)
 }
 
-// ValidateConfig checks that the policy can be enforced by the current
-// sanitizer and stdio transport without starting an upstream process.
+// ValidateConfig checks the policy and runtime limits without connecting.
 func ValidateConfig(config *policy.Config, hostEnv []string) error {
 	_, err := prepare(config, hostEnv)
 	return err
 }
 
-// Run connects one trusted upstream command and serves one downstream stdio
-// client. The SDK transport boundary is mcp.Transport; the CLI currently
-// supplies the bounded stdio Command implementation.
+// Run connects one host-configured upstream and serves one downstream stdio client.
 func Run(ctx context.Context, options Options) error {
 	if ctx == nil || options.Stdin == nil || options.Stdout == nil || options.Stderr == nil ||
-		len(options.Command) == 0 || options.Command[0] == "" {
+		(options.URL == "" && (len(options.Command) == 0 || options.Command[0] == "" || options.AuthEnv != "")) ||
+		(options.URL != "" && len(options.Command) != 0) {
 		return ErrConfig
 	}
 	for _, part := range options.Command {
@@ -121,13 +122,38 @@ func Run(ctx context.Context, options Options) error {
 		ReadDepth:  config.transport.WriteDepth,
 		WriteDepth: config.transport.ReadDepth,
 	}
-	var upstream mcp.Transport = &transport.Command{
-		Lifetime: lifetime,
-		Path:     options.Command[0],
-		Args:     slices.Clone(options.Command[1:]),
-		Env:      slices.Clone(config.environment),
-		Limits:   upstreamLimits,
-		Grace:    processGrace,
+	var upstream mcp.Transport
+	var sessionOptions *mcp.ClientSessionOptions
+	var failure atomic.Uint32
+	if options.URL != "" {
+		bearer, err := transport.BearerFromEnvironment(options.AuthEnv, options.HostEnv)
+		if err != nil {
+			return ErrConfig
+		}
+		config.bearer = bearer
+		upstream = &transport.HTTP{
+			Endpoint:      options.URL,
+			Bearer:        bearer,
+			Lifetime:      lifetime,
+			Limits:        upstreamLimits,
+			Timeout:       config.limits.CallTimeout,
+			MaxConcurrent: config.limits.MaxConcurrentCalls + 1,
+			OnFailure: func() {
+				failure.CompareAndSwap(failureNone, failureUpstream)
+				cancel()
+			},
+		}
+		// Avoid automatic protocol discovery and subscription requests.
+		sessionOptions = &mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"}
+	} else {
+		upstream = &transport.Command{
+			Lifetime: lifetime,
+			Path:     options.Command[0],
+			Args:     slices.Clone(options.Command[1:]),
+			Env:      slices.Clone(config.environment),
+			Limits:   upstreamLimits,
+			Grace:    processGrace,
+		}
 	}
 
 	version := options.Version
@@ -138,7 +164,6 @@ func Run(ctx context.Context, options Options) error {
 		logger:  slog.New(slog.NewTextHandler(options.Stderr, nil)),
 		enabled: config.auditEnabled,
 	}
-	var failure atomic.Uint32
 	client := mcp.NewClient(&mcp.Implementation{Name: "douve", Version: version}, &mcp.ClientOptions{
 		Capabilities:   &mcp.ClientCapabilities{},
 		MultiRoundTrip: &mcp.MultiRoundTripOptions{Disabled: true},
@@ -150,7 +175,7 @@ func Run(ctx context.Context, options Options) error {
 	client.AddReceivingMiddleware(upstreamMiddleware(audit, &failure, cancel))
 
 	connectCtx, connectCancel := context.WithTimeout(lifetime, config.limits.CallTimeout)
-	upstreamSession, err := client.Connect(connectCtx, upstream, nil)
+	upstreamSession, err := client.Connect(connectCtx, upstream, sessionOptions)
 	connectCancel()
 	if err != nil {
 		cancel()
@@ -162,6 +187,15 @@ func Run(ctx context.Context, options Options) error {
 		}
 		audit.event("upstream_error", "connect_failed", "")
 		return ErrUpstream
+	}
+	if options.URL != "" {
+		result := upstreamSession.InitializeResult()
+		if result == nil || result.ProtocolVersion < "2025-03-26" || result.ProtocolVersion > "2025-11-25" ||
+			(result.Capabilities != nil && result.Capabilities.Tools != nil && result.Capabilities.Tools.ListChanged) {
+			_ = upstreamSession.Close()
+			audit.event("upstream_error", "unsupported_capabilities", "")
+			return ErrUpstream
+		}
 	}
 
 	return serve(ctx, lifetime, cancel, options, config, audit, upstreamSession, &failure)
@@ -381,7 +415,7 @@ func discover(
 		}
 	}
 	safeCatalog, err := runtime.sanitizer.SanitizeToolCatalog(ctx, &mcp.ListToolsResult{Tools: allowed})
-	if err != nil {
+	if err != nil || containsCredential(safeCatalog, runtime.bearer) {
 		return nil, nil, ErrCatalog
 	}
 	safeSchemas, err := policy.SDKCatalog(safeCatalog.Tools)
@@ -461,9 +495,21 @@ func toolHandler(
 			audit.event("response_rejected", "sanitization_failed", name, time.Since(started))
 			return sanitize.SafeToolErrorResult(), nil
 		}
+		if containsCredential(safe, config.bearer) {
+			audit.event("response_rejected", "credential_detected", name, time.Since(started))
+			return sanitize.SafeToolErrorResult(), nil
+		}
 		audit.event("tool_call", "completed", name, time.Since(started))
 		return safe, nil
 	}
+}
+
+func containsCredential(value any, bearer string) bool {
+	if bearer == "" {
+		return false
+	}
+	data, err := json.Marshal(value)
+	return err != nil || bytes.Contains(data, []byte(bearer))
 }
 
 type upstreamToolCaller interface {

@@ -1,8 +1,9 @@
-# Bounded MCP stdio transport
+# Bounded MCP transports
 
 This package implements `mcp.Transport` for the pinned official SDK. It is
 transport infrastructure only: it is **not a guard** and must not be used as
-a raw proxy.
+a raw proxy. The HTTP upstream contract and its additional restrictions are
+described in [upstream HTTP](../../docs/upstream-http.md).
 
 ## Contract
 
