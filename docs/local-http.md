@@ -58,6 +58,5 @@ are generic. These limits are not a complete memory bound or rate limiter.
 
 Loopback is not isolation from other local processes. HTTP is not encrypted;
 protect the process environment and token, use external access controls and
-isolation, and do not expose the port through a proxy or tunnel. This is a
-development spike, not a production-ready security boundary. Use only synthetic
-local servers and data while developing or testing.
+isolation, and do not expose the port through a proxy or tunnel. Use only
+synthetic local servers and data while developing or testing.

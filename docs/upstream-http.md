@@ -80,7 +80,7 @@ JSON forms, is rejected before SDK decoding. Sanitized catalogs and results are
 also rejected if they contain the token. This is not a general guarantee
 against a server transforming, encoding, splitting, or otherwise disclosing a
 credential. Trust the endpoint and protect the process environment; a malicious
-upstream already receives its own Bearer token. The sanitizer is best-effort,
-and this spike is not an OS isolation boundary, a production-ready security
-boundary, or a substitute for external authorization and network controls.
+upstream already receives its own Bearer token. The sanitizer is best-effort.
+Douve is not an OS isolation boundary or a substitute for external
+authorization and network controls.
 Use only synthetic local servers and data while developing or testing.

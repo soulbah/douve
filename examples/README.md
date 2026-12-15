@@ -1,10 +1,8 @@
 # Example policies and local fixtures
 
-These are synthetic starting points, not deployable defaults. Do not connect
-them to real infrastructure. The `douve` CLI currently assembles a stdio
-proxy, policy engine, bounded transport, and response sanitizer, but this
-development spike is not production-ready and is not an operating-system
-sandbox. Run `douve check <path>` to validate a policy without
+These example policies use fictitious identifiers. The `douve` CLI combines a
+proxy, policy engine, bounded transport, and response sanitizer; it is not an
+operating-system sandbox. Run `douve check <path>` to validate a policy without
 starting an upstream process.
 
 Without a policy, every discovered tool is eligible, so this is **not** a
@@ -19,8 +17,7 @@ go build -trimpath -o bin/synthetic-server ./testdata/mcp-server
 go run ./cmd/douve -- ./bin/synthetic-server
 ```
 
-The test server is deliberately unprotected; `douve` remains a spike and
-must not be treated as a production security boundary.
+The test server is deliberately unprotected; use synthetic inputs only.
 
 | File | Intended access | Important boundary |
 | --- | --- | --- |
@@ -63,7 +60,7 @@ limit cannot bound that upstream download. The test-only
 `testdata/github-job-logs-opt-in.yaml` illustrates explicit authorization, not
 a safe default. Enable it only with independently verified upstream transfer
 and memory limits, per-line limits, real deadlines and cancellation, and
-network, identity and content controls. The future response limit and timeout
+network, identity and content controls. The proxy response limit and timeout
 cannot bound work already happening upstream. Raw artifact and log URLs are not
 safe paths to follow automatically.
 

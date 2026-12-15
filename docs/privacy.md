@@ -4,8 +4,7 @@ Douve can optionally project result fields, mask selected values and
 pseudonymize selected identifiers. These controls are configured per policy
 and apply to **every allowed tool result**, not to tool arguments or a
 particular resource. They supplement, never replace, the existing secret
-sanitizer. This is a development spike, not a DLP system or an isolation
-boundary. Use synthetic data only.
+sanitizer. These controls are not a DLP system or an isolation boundary.
 
 The fictitious [example policy](../examples/privacy.yaml) keeps `customer`,
 `customer_id`, `email` and `status` in every object, masks `email`, and

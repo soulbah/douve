@@ -4,9 +4,8 @@ Douve is an MCP tool proxy with the `douve` CLI. It connects one
 host-configured upstream command or Streamable HTTP endpoint to one downstream
 MCP client over stdio by default, or an optional local Streamable HTTP endpoint.
 It applies an optional tool allowlist and request constraints, and sanitizes
-tool catalogs and results. It is still a development spike, not a
-production-ready security boundary; process isolation and access controls
-remain external responsibilities.
+tool catalogs and results. Process isolation and access controls remain
+external responsibilities.
 
 ## Build and use
 
