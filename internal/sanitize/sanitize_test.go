@@ -195,6 +195,43 @@ func TestSanitizeToolResultHandlesContextualFormats(t *testing.T) {
 	}
 }
 
+func TestSanitizeToolResultPreservesIncidentDiagnostics(t *testing.T) {
+	sanitizer := newTestSanitizer(t, Config{})
+	secret := "synthetic-incident-secret-password"
+	payload := map[string]any{
+		"timestamp":      "2026-12-15T10:21:05Z",
+		"incident_id":    "INC-2026-12015",
+		"error_code":     "HTTP_503",
+		"correlation_id": "corr-77",
+		"password":       secret,
+		"message":        "upstream timeout while listing resources",
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := sanitizer.SanitizeToolResult(context.Background(), &mcp.CallToolResult{
+		Content:           []mcp.Content{&mcp.TextContent{Text: string(encoded)}},
+		StructuredContent: payload,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	text := resultText(t, result)
+	structured := result.StructuredContent.(map[string]any)
+	for _, field := range []string{"timestamp", "incident_id", "error_code", "correlation_id", "message"} {
+		value := payload[field]
+		if structured[field] != value || !strings.Contains(text, value.(string)) {
+			t.Fatalf("diagnostic field %q was not preserved", field)
+		}
+	}
+	if structured["password"] != defaultReplacement || !strings.Contains(text, defaultReplacement) {
+		t.Fatal("secret was not redacted while preserving diagnostics")
+	}
+	assertNoSecrets(t, result, secret)
+}
+
 func TestSanitizeToolResultRedactsCapabilityURLsAndCredentials(t *testing.T) {
 	sanitizer := newTestSanitizer(t, Config{})
 	signature := "synthetic%2Furl-signature-72"
@@ -254,6 +291,30 @@ func TestSanitizeToolResultPreservesOrdinaryRemoteURLs(t *testing.T) {
 	}
 	if !strings.Contains(resultText(t, result), targetURL) {
 		t.Fatal("ordinary remote target URL copy was not preserved")
+	}
+}
+
+func TestSanitizeToolResultMasksConfiguredLogLinks(t *testing.T) {
+	sanitizer := newTestSanitizer(t, Config{SensitiveFields: []string{"logs_url", "download_url"}})
+	link := "https://example.test/synthetic-download"
+	result, err := sanitizer.SanitizeToolResult(context.Background(), &mcp.CallToolResult{
+		Content: []mcp.Content{
+			&mcp.TextContent{Text: `{"method":"get_job_logs","logs_url":"` + link + `","message":"ok"}`},
+		},
+		StructuredContent: map[string]any{
+			"method":   "get_job_logs",
+			"logs_url": link,
+			"message":  "ok",
+		},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.StructuredContent.(map[string]any)["logs_url"] != defaultReplacement {
+		t.Fatal("configured log link field was not replaced")
+	}
+	if strings.Contains(resultText(t, result), link) {
+		t.Fatal("configured log link leaked in text output")
 	}
 }
 
