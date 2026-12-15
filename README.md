@@ -47,3 +47,9 @@ read-only and has no business allowlist. With an explicit policy, `tools.allow`
 is an allowlist; an absent or empty list denies every tool. Catalogs and
 responses are still bounded and sanitized in either mode.
 
+Optional policy controls can project result fields, mask selected values and
+pseudonymize selected identifiers. See the [privacy guide](docs/privacy.md)
+and the fictitious [example policy](examples/privacy.yaml); pseudonymization
+requires a dedicated host-supplied key, including for `douve check`. These
+controls are not anonymization or complete personal-data detection.
+

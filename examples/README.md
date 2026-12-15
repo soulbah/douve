@@ -29,6 +29,7 @@ must not be treated as a production security boundary.
 | `github-actions-read-only.yaml` | Selected workflow and run observations | No dispatch, cancel, rerun, delete or raw artifact tool. |
 | `github-actions-dispatch.yaml` | The same observations and one workflow dispatch | Owner, repo, workflow, ref, run ID and closed inputs are fixed. A valid SHA is not proof of trust. |
 | `helm-diff.yaml` | `helm_diff` for one synthetic target and a full lowercase SHA | A policy is not the adapter, Git authorization or Kubernetes RBAC. |
+| `privacy.yaml` | Optional synthetic business-field protection | Requires a dedicated host key; see the [privacy guide](../docs/privacy.md). |
 
 The fixed run ID is not a range: its numeric shape does not establish that it
 belongs to the allowed workflow. GitHub's pinned `actions_get` and

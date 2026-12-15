@@ -256,7 +256,7 @@ func (s *Sanitizer) SanitizeToolResult(ctx context.Context, input *mcp.CallToolR
 		if err := s.collectSecrets(meta, false, 1, secrets); err != nil {
 			return nil, ErrRejected
 		}
-		if err := s.collectBusiness(meta, false, 1, secrets, business); err != nil {
+		if err := s.collectBusiness(meta, true, 1, secrets, business); err != nil {
 			return nil, ErrRejected
 		}
 	}
@@ -290,7 +290,7 @@ func (s *Sanitizer) SanitizeToolResult(ctx context.Context, input *mcp.CallToolR
 			if err := s.collectSecrets(meta, false, 1, secrets); err != nil {
 				return nil, ErrRejected
 			}
-			if err := s.collectBusiness(meta, false, 1, secrets, business); err != nil {
+			if err := s.collectBusiness(meta, true, 1, secrets, business); err != nil {
 				return nil, ErrRejected
 			}
 		}

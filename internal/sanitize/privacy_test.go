@@ -101,6 +101,39 @@ func TestBusinessPrivacyYAMLAndDiscardedMetadata(t *testing.T) {
 	assertNoSecrets(t, result, "person@example.test", "customer-234")
 }
 
+func TestBusinessProjectionProtectsExcludedMetadataCopies(t *testing.T) {
+	s := newTestSanitizer(t, Config{ProjectFields: true, AllowedFields: []string{"status"}})
+	for _, test := range []struct {
+		name  string
+		input *mcp.CallToolResult
+	}{
+		{
+			name: "result metadata",
+			input: &mcp.CallToolResult{
+				Meta:              mcp.Meta{"hidden": "synthetic-private-value"},
+				StructuredContent: map[string]any{"status": "synthetic-private-value"},
+			},
+		},
+		{
+			name: "content metadata",
+			input: &mcp.CallToolResult{
+				Content: []mcp.Content{&mcp.TextContent{
+					Meta: mcp.Meta{"hidden": "synthetic-private-value"},
+					Text: `{"status":"synthetic-private-value"}`,
+				}},
+			},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			result, err := s.SanitizeToolResult(context.Background(), test.input, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertNoSecrets(t, result, "synthetic-private-value")
+		})
+	}
+}
+
 func TestBusinessPrivacyPseudonymizesScalarCopies(t *testing.T) {
 	s := newTestSanitizer(t, Config{PseudonymFields: []string{"customer_id"}, PseudonymKey: privacyTestKey(t)})
 	result, err := s.SanitizeToolResult(context.Background(), &mcp.CallToolResult{
