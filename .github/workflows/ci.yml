@@ -44,7 +44,7 @@ jobs:
           - runner: windows-11-arm
             architecture: arm64
             os_architecture: Arm64
-          - runner: macos-latest
+          - runner: macos-15
             architecture: arm64
             os_architecture: Arm64
     runs-on: ${{ matrix.runner }}
