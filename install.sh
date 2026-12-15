@@ -1,113 +1,152 @@
 #!/bin/sh
-set -eu
 
-version=
-prefix=${HOME:?HOME is required}/.local
-while [ "$#" -gt 0 ]; do
-  case "$1" in
-    --version) [ "$#" -ge 2 ] || { echo "Missing version" >&2; exit 1; }; version=$2; shift 2 ;;
-    --prefix) [ "$#" -ge 2 ] || { echo "Missing prefix" >&2; exit 1; }; prefix=$2; shift 2 ;;
-    *) echo "Usage: install.sh [--version vYYYY.MDD.N] [--prefix DIRECTORY]" >&2; exit 1 ;;
-  esac
-done
-command -v gh >/dev/null || { echo "GitHub CLI is required" >&2; exit 1; }
-command -v python3 >/dev/null || { echo "Python 3 is required" >&2; exit 1; }
-case "$(uname -s)/$(uname -m)" in
-  Darwin/arm64) target=darwin_arm64 ;;
-  Linux/x86_64) target=linux_amd64 ;;
-  Linux/aarch64|Linux/arm64) target=linux_arm64 ;;
-  *) echo "Unsupported platform" >&2; exit 1 ;;
-esac
-repo=soulbah/douve
-if [ -z "$version" ]; then
-  if ! version=$(gh release view --repo "$repo" --json tagName --jq .tagName 2>/dev/null); then
-    echo "Unable to determine the latest release" >&2
+main() (
+  set -eu
+  umask 077
+
+  fail() {
+    echo "$1" >&2
     exit 1
+  }
+
+  version=
+  prefix=${HOME:+$HOME/.local}
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --version) [ "$#" -ge 2 ] || fail "Missing version"; version=$2; shift 2 ;;
+      --prefix) [ "$#" -ge 2 ] || fail "Missing prefix"; prefix=$2; shift 2 ;;
+      *) fail "Usage: install.sh [--version vYYYY.MDD.N] [--prefix DIRECTORY]" ;;
+    esac
+  done
+  case "$prefix" in ''|-*) fail "HOME or a valid --prefix is required" ;; esac
+
+  for command in curl tar gzip awk grep mktemp; do
+    command -v "$command" >/dev/null 2>&1 || fail "A required installation tool is missing"
+  done
+  if command -v sha256sum >/dev/null 2>&1; then
+    checksum=sha256sum
+  elif command -v shasum >/dev/null 2>&1; then
+    checksum=shasum
+  else
+    fail "A SHA-256 checksum tool is required"
   fi
-fi
-python3 - "$version" <<'PY'
-import datetime
-import re
-import sys
-m = re.fullmatch(r"v([1-9]\d{3})\.(1[0-2]|[1-9])(0[1-9]|[12]\d|3[01])\.([1-9]\d*)", sys.argv[1])
-if not m:
-    sys.exit("Invalid release version")
-try:
-    datetime.date(*map(int, m.groups()[:3]))
-except ValueError:
-    sys.exit("Invalid release date")
-PY
-name="douve_${version#v}_${target}.tar.gz"
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/douve-install.XXXXXXXX")
-trap 'rm -rf "$tmp"' EXIT HUP INT TERM
-if ! gh release download "$version" --repo "$repo" --dir "$tmp" --pattern "$name" --pattern SHA256SUMS 2>/dev/null; then
-  echo "Unable to download the release assets" >&2
-  exit 1
-fi
-python3 - "$tmp" "$name" "$prefix" <<'PY'
-import hashlib
-import gzip
-import os
-from pathlib import Path
-import re
-import shutil
-import sys
-import tarfile
-import tempfile
 
-sys.excepthook = lambda *_: sys.stderr.write("Unable to verify or install the archive\n")
-directory, name, prefix = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
-archive, sums = directory / name, directory / "SHA256SUMS"
-if sums.stat().st_size > 65536 or archive.stat().st_size > 128 * 1024 * 1024:
-    sys.exit("Download exceeds size limit")
-lines = sums.read_text(encoding="ascii").splitlines()
-matches = [m.group(1).lower() for line in lines
-           if (m := re.fullmatch(r"([0-9a-fA-F]{64})  " + re.escape(name), line))]
-if len(matches) != 1:
-    sys.exit("Missing or duplicate archive checksum")
-with archive.open("rb") as source:
-    digest = hashlib.file_digest(source, "sha256").hexdigest()
-if digest != matches[0]:
-    sys.exit("Archive checksum mismatch")
+  case "$(uname -s)/$(uname -m)" in
+    Darwin/arm64) target=darwin_arm64 ;;
+    Linux/x86_64) target=linux_amd64 ;;
+    Linux/aarch64|Linux/arm64) target=linux_arm64 ;;
+    *) fail "Unsupported platform" ;;
+  esac
 
-binary = directory / "douve"
-expanded = directory / "archive.tar"
-with gzip.open(archive, "rb") as source, expanded.open("xb") as destination:
-    size = 0
-    while chunk := source.read(1024 * 1024):
-        size += len(chunk)
-        if size > 256 * 1024 * 1024:
-            sys.exit("Archive exceeds size limits")
-        destination.write(chunk)
-found = False
-total = 0
-with tarfile.open(expanded, "r:") as tar:
-    for count, member in enumerate(tar, 1):
-        total += member.size
-        if count > 10000 or member.size > 128 * 1024 * 1024 or total > 256 * 1024 * 1024:
-            sys.exit("Archive exceeds size limits")
-        if member.name == "douve":
-            if found or not member.isfile():
-                sys.exit("Invalid binary entry")
-            found = True
-            with tar.extractfile(member) as source, binary.open("xb") as destination:
-                shutil.copyfileobj(source, destination)
-if not found:
-    sys.exit("Archive does not contain douve")
+  release=https://github.com/soulbah/douve/releases
+  if [ -z "$version" ]; then
+    if ! resolved=$(curl -q -fsSLI --proto '=https' --proto-redir '=https' --max-time 60 \
+      -o /dev/null -w '%{url_effective}' "$release/latest" 2>/dev/null); then
+      fail "Unable to determine the latest release"
+    fi
+    case "$resolved" in
+      "$release"/tag/*) version=${resolved#"$release"/tag/} ;;
+      *) fail "Unexpected latest release location" ;;
+    esac
+  fi
+  if ! printf '%s\n' "$version" | LC_ALL=C grep -Eq \
+    '^v[1-9][0-9]{3}\.(1[0-2]|[1-9])(0[1-9]|[12][0-9]|3[01])\.[1-9][0-9]*$'; then
+    fail "Invalid release version"
+  fi
+  calendar=${version#v}
+  year=${calendar%%.*}
+  monthday=${calendar#*.}
+  monthday=${monthday%%.*}
+  month=${monthday%??}
+  day=${monthday#"$month"}
+  day=${day#0}
+  case "$month" in
+    1|3|5|7|8|10|12) max_day=31 ;;
+    4|6|9|11) max_day=30 ;;
+    2)
+      max_day=28
+      if [ "$((year % 4))" -eq 0 ] && { [ "$((year % 100))" -ne 0 ] || [ "$((year % 400))" -eq 0 ]; }; then
+        max_day=29
+      fi ;;
+  esac
+  [ "$day" -le "$max_day" ] || fail "Invalid release date"
 
-bin_dir = prefix / "bin"
-share_dir = prefix / "share" / "douve"
-bin_dir.mkdir(parents=True, exist_ok=True)
-share_dir.mkdir(parents=True, exist_ok=True)
-for source, dest, mode in ((archive, share_dir / name, 0o644), (binary, bin_dir / "douve", 0o755)):
-    fd, temp = tempfile.mkstemp(prefix=".douve-", dir=dest.parent)
-    try:
-        with os.fdopen(fd, "wb") as target, source.open("rb") as input_file:
-            shutil.copyfileobj(input_file, target)
-        os.chmod(temp, mode)
-        os.replace(temp, dest)
-    finally:
-        if os.path.exists(temp):
-            os.unlink(temp)
-print("Douve installed successfully")
-PY
+  name="douve_${version#v}_${target}.tar.gz"
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/douve-install.XXXXXXXX" 2>/dev/null) || fail "Unable to create temporary directory"
+  archive_tmp=
+  binary_tmp=
+  # Invoked by the exit trap.
+  # shellcheck disable=SC2329
+  cleanup() {
+    cleanup_failed=
+    if [ -n "$archive_tmp" ] && ! rm -f "$archive_tmp" 2>/dev/null; then cleanup_failed=1; fi
+    if [ -n "$binary_tmp" ] && ! rm -f "$binary_tmp" 2>/dev/null; then cleanup_failed=1; fi
+    if ! rm -rf "$tmp" 2>/dev/null; then cleanup_failed=1; fi
+    if [ -n "$cleanup_failed" ]; then
+      echo "Unable to remove installation temporary files" >&2
+    fi
+  }
+  trap cleanup 0
+  trap 'exit 1' 1 2 15
+
+  for asset in SHA256SUMS "$name"; do
+    if ! (ulimit -f 262144 && curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 120 \
+      --max-filesize 134217728 -o "$tmp/$asset" "$release/download/$version/$asset") 2>/dev/null; then
+      fail "Unable to download the release assets"
+    fi
+  done
+  [ -f "$tmp/SHA256SUMS" ] && [ -f "$tmp/$name" ] || fail "Missing release assets"
+  sums_size=$(wc -c < "$tmp/SHA256SUMS" 2>/dev/null) || fail "Unable to inspect release assets"
+  archive_size=$(wc -c < "$tmp/$name" 2>/dev/null) || fail "Unable to inspect release assets"
+  [ "$sums_size" -le 65536 ] && [ "$archive_size" -le 134217728 ] || fail "Download exceeds size limit"
+  if ! expected=$(LC_ALL=C awk -v file="$name" '
+    $2 == file { count++; hash = $1; if ($0 != $1 "  " file) invalid = 1 }
+    END {
+      if (invalid || count != 1 || length(hash) != 64 || hash !~ /^[[:xdigit:]]+$/) exit 1
+      print tolower(hash)
+    }' < "$tmp/SHA256SUMS" 2>/dev/null); then
+    fail "Missing or duplicate archive checksum"
+  fi
+  if [ "$checksum" = sha256sum ]; then
+    actual=$(sha256sum "$tmp/$name" 2>/dev/null) || fail "Unable to calculate archive checksum"
+  else
+    actual=$(shasum -a 256 "$tmp/$name" 2>/dev/null) || fail "Unable to calculate archive checksum"
+  fi
+  actual=${actual%% *}
+  [ "$actual" = "$expected" ] || fail "Archive checksum mismatch"
+
+  if ! (ulimit -f 262144 && gzip -dc "$tmp/$name" > "$tmp/archive.tar") 2>/dev/null; then
+    fail "Unable to decompress archive within size limit"
+  fi
+  if ! (ulimit -f 262144 && tar -tf "$tmp/archive.tar" > "$tmp/entries") 2>/dev/null; then
+    fail "Unable to inspect archive"
+  fi
+  if ! awk 'NR > 10000 { bad = 1; exit } $0 == "douve" { count++ }
+    END { if (bad || count != 1) exit 1 }' "$tmp/entries"; then
+    fail "Invalid binary entry"
+  fi
+  if ! (ulimit -f 262144 && tar -xOf "$tmp/archive.tar" douve > "$tmp/douve") 2>/dev/null; then
+    fail "Unable to extract binary"
+  fi
+  [ -s "$tmp/douve" ] || fail "Archive does not contain a binary"
+
+  bin_dir=$prefix/bin
+  share_dir=$prefix/share/douve
+  mkdir -p "$bin_dir" "$share_dir" 2>/dev/null || fail "Unable to create installation directories"
+  [ ! -d "$bin_dir/douve" ] && [ ! -d "$share_dir/$name" ] || fail "Invalid installation destination"
+  archive_tmp=$(mktemp "$share_dir/.douve-XXXXXXXX" 2>/dev/null) || fail "Unable to prepare archive installation"
+  binary_tmp=$(mktemp "$bin_dir/.douve-XXXXXXXX" 2>/dev/null) || fail "Unable to prepare binary installation"
+  if ! cp "$tmp/$name" "$archive_tmp" 2>/dev/null || ! chmod 644 "$archive_tmp" 2>/dev/null; then
+    fail "Unable to prepare archive"
+  fi
+  if ! cp "$tmp/douve" "$binary_tmp" 2>/dev/null || ! chmod 755 "$binary_tmp" 2>/dev/null; then
+    fail "Unable to prepare binary"
+  fi
+  mv -f "$archive_tmp" "$share_dir/$name" 2>/dev/null || fail "Unable to retain archive"
+  archive_tmp=
+  mv -f "$binary_tmp" "$bin_dir/douve" 2>/dev/null || fail "Unable to install binary"
+  binary_tmp=
+  echo "Douve installed successfully"
+)
+
+main "$@"

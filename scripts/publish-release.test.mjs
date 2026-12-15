@@ -39,6 +39,12 @@ elif [ "$1" = api ] && [ "$2" = --method ]; then
 elif [ "$1" = release ]; then
   echo "$2" >> "$TRACE"
   case "$2" in
+    create|upload)
+      found=false
+      for arg in "$@"; do case "$arg" in */install.sh) [ -f "$arg" ] && found=true ;; esac; done
+      [ "$found" = true ] || exit 3 ;;
+  esac
+  case "$2" in
     create) printf '{"draft":true,"prerelease":false}' > "$STATE"; exit 1 ;;
     edit) for arg in "$@"; do if [ "$arg" = --draft=false ]; then printf '{"draft":false,"prerelease":false}' > "$STATE"; fi; done ;;
   esac
@@ -53,7 +59,7 @@ while [ "$#" -gt 0 ]; do
 done
 mkdir -p "$output"
 for target in darwin_arm64 linux_amd64 linux_arm64; do touch "$output/douve_\${version}_\${target}.tar.gz"; done
-touch "$output/SHA256SUMS"
+touch "$output/SHA256SUMS" "$output/install.sh"
 `);
     chmodSync(join(dir, 'gh'), 0o755);
     chmodSync(join(dir, 'python3'), 0o755);

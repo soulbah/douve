@@ -62,6 +62,7 @@ def add_file(archive, name, data, mode):
 
 def documentation_files():
     return [
+        ROOT / "LICENSE",
         ROOT / "README.md",
         ROOT / "SECURITY.md",
         *(ROOT / "docs" / name for name in (
@@ -87,7 +88,7 @@ def main():
     os.environ.update(GOFLAGS="", GOWORK="off", GOEXPERIMENT="", GOAMD64="v1", GOARM64="v8.0")
     args.output.mkdir(parents=True, exist_ok=True)
     names = [f"douve_{args.version}_{os_}_{arch}.tar.gz" for os_, arch in TARGETS]
-    if any((args.output / name).exists() for name in [*names, "SHA256SUMS"]):
+    if any((args.output / name).exists() for name in [*names, "install.sh", "SHA256SUMS"]):
         raise RuntimeError("output files already exist")
     command("go", "mod", "verify")
     license_files = notices()
@@ -111,6 +112,10 @@ def main():
                         for filename, data in license_files.items():
                             add_file(archive, filename, data, 0o644)
             checksums.append(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {name}\n")
+    installer = (ROOT / "install.sh").read_bytes()
+    with (args.output / "install.sh").open("xb") as output:
+        output.write(installer)
+    checksums.append(f"{hashlib.sha256(installer).hexdigest()}  install.sh\n")
     with (args.output / "SHA256SUMS").open("x", encoding="ascii", newline="\n") as output:
         output.writelines(checksums)
 
