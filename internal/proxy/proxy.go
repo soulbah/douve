@@ -84,7 +84,7 @@ func (a auditLog) event(event, reason, tool string, duration ...time.Duration) {
 	if len(duration) != 0 && duration[0] > 0 {
 		attrs = append(attrs, "duration", duration[0])
 	}
-	a.logger.Info("mcp_guard_event", attrs...)
+	a.logger.Info("douve_event", attrs...)
 }
 
 // ValidateConfig checks that the policy can be enforced by the current
@@ -139,7 +139,7 @@ func Run(ctx context.Context, options Options) error {
 		enabled: config.auditEnabled,
 	}
 	var failure atomic.Uint32
-	client := mcp.NewClient(&mcp.Implementation{Name: "mcp-guard", Version: version}, &mcp.ClientOptions{
+	client := mcp.NewClient(&mcp.Implementation{Name: "douve", Version: version}, &mcp.ClientOptions{
 		Capabilities:   &mcp.ClientCapabilities{},
 		MultiRoundTrip: &mcp.MultiRoundTripOptions{Disabled: true},
 		ToolListChangedHandler: func(context.Context, *mcp.ToolListChangedRequest) {
@@ -270,7 +270,7 @@ func serve(
 		return ErrCatalog
 	}
 
-	server := mcp.NewServer(&mcp.Implementation{Name: "mcp-guard", Version: versionOrDev(options.Version)}, &mcp.ServerOptions{
+	server := mcp.NewServer(&mcp.Implementation{Name: "douve", Version: versionOrDev(options.Version)}, &mcp.ServerOptions{
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
 		PageSize:     catalogPageSize,
 	})

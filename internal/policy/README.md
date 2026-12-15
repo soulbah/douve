@@ -67,7 +67,7 @@ size must leave 64 KiB of frame overhead below the transport's 64 MiB limit,
 depth is capped at 128, and concurrency at 32. The transport applies the
 configured payload bound plus 64 KiB before SDK decoding. Catalog discovery is
 limited to 1,024 tools, 16 MiB total, 64 pages, and 4 KiB per pagination
-cursor; the local catalog is paginated in pages of 32. `--check-config`
+cursor; the local catalog is paginated in pages of 32. `douve check FILE`
 performs these cross-component checks without starting the upstream command.
 
 The policy selects only host-provided values named by the minimal environment

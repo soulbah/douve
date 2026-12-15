@@ -239,7 +239,7 @@ func (c *Config) loadCustomRules(baseDir string) error {
 	if readErr != nil || closeErr != nil || len(data) == 0 || len(data) > maxRulesBytes || !utf8.Valid(data) {
 		return ErrCustomRules
 	}
-	rules, err := blconfig.ParseTOML(data, "mcp-guard-custom-rules")
+	rules, err := blconfig.ParseTOML(data, "douve-custom-rules")
 	if err != nil || rules == nil || rules.PrefilterExpr != "" || rules.FilterExpr != "" ||
 		len(rules.Rules) == 0 || len(rules.Rules) > 64 {
 		return ErrCustomRules

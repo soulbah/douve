@@ -75,6 +75,13 @@ func TestProxyChild(t *testing.T) {
 	mcp.AddTool(server, &mcp.Tool{Name: "environment"}, func(_ context.Context, _ *mcp.CallToolRequest, _ proxyEmptyInput) (*mcp.CallToolResult, proxyValueOutput, error) {
 		return nil, proxyValueOutput{Value: os.Getenv("SYNTHETIC_ENV_MARKER")}, nil
 	})
+	mcp.AddTool(server, &mcp.Tool{Name: "client_identity"}, func(_ context.Context, request *mcp.CallToolRequest, _ proxyEmptyInput) (*mcp.CallToolResult, proxyValueOutput, error) {
+		info := request.ClientInfo()
+		if info == nil {
+			return nil, proxyValueOutput{}, errors.New("missing client identity")
+		}
+		return nil, proxyValueOutput{Value: info.Name + " " + info.Version}, nil
+	})
 	mcp.AddTool(server, &mcp.Tool{Name: "counter"}, func(_ context.Context, _ *mcp.CallToolRequest, _ proxyEmptyInput) (*mcp.CallToolResult, proxyCounterOutput, error) {
 		return nil, proxyCounterOutput{EchoCalls: int(proxyTestEchoCalls.Load()), BlockedCalls: int(proxyTestBlockedCalls.Load())}, nil
 	})
@@ -124,7 +131,7 @@ func TestRunStdioFiltersAndSanitizes(t *testing.T) {
 	defer closeProxy()
 
 	initialize := session.InitializeResult()
-	if initialize == nil || initialize.ServerInfo == nil || initialize.ServerInfo.Name != "mcp-guard" ||
+	if initialize == nil || initialize.ServerInfo == nil || initialize.ServerInfo.Name != "douve" || initialize.ServerInfo.Version != "test" ||
 		initialize.Capabilities == nil || initialize.Capabilities.Tools == nil ||
 		initialize.Capabilities.Tools.ListChanged || initialize.Capabilities.Prompts != nil ||
 		initialize.Capabilities.Resources != nil || initialize.Capabilities.Logging != nil {
@@ -147,13 +154,18 @@ func TestRunStdioFiltersAndSanitizes(t *testing.T) {
 	for _, tool := range list.Tools {
 		names[tool.Name] = true
 	}
-	for _, name := range []string{"echo", "protected", "custom", "fail", "environment", "counter", "invalid_output"} {
+	for _, name := range []string{"echo", "protected", "custom", "fail", "environment", "client_identity", "counter", "invalid_output"} {
 		if !names[name] {
 			t.Fatalf("allowed tool %q missing from catalog", name)
 		}
 	}
 	if names["blocked"] {
 		t.Fatal("disallowed tool appeared in catalog")
+	}
+
+	identity := callProxyTool(t, session, "client_identity", map[string]any{})
+	if identity.IsError || structuredString(t, identity, "value") != "douve test" {
+		t.Fatal("proxy did not identify itself to the upstream")
 	}
 
 	echo := callProxyTool(t, session, "echo", map[string]any{"value": "SYNTHETIC_ALLOWED"})
@@ -200,7 +212,8 @@ func TestRunStdioFiltersAndSanitizes(t *testing.T) {
 	if strings.Contains(stderr.String(), "SYNTHETIC_") || strings.Contains(stderr.String(), "synthetic-upstream") {
 		t.Fatal("stderr or upstream identity leaked into proxy diagnostics")
 	}
-	if !strings.Contains(stderr.String(), `event=tool_call`) || !strings.Contains(stderr.String(), `event=tool_denied`) {
+	if !strings.Contains(stderr.String(), `msg=douve_event`) || !strings.Contains(stderr.String(), `event=tool_call`) ||
+		!strings.Contains(stderr.String(), `event=tool_denied`) {
 		t.Fatal("enabled audit did not record tool decisions")
 	}
 }
@@ -249,7 +262,7 @@ func TestNoPolicyPassesAllToolsAndCatalogIsPaged(t *testing.T) {
 			break
 		}
 	}
-	if len(names) != 49 || cursor != "" {
+	if len(names) != 50 || cursor != "" {
 		t.Fatalf("unconfigured mode exposed %d tools across incomplete pages", len(names))
 	}
 }
@@ -392,7 +405,7 @@ redaction:
   replacement: "[MASKED]"
   rules_file: rules.toml
 tools:
-  allow: [echo, protected, custom, fail, environment, counter, invalid_output]
+  allow: [echo, protected, custom, fail, environment, client_identity, counter, invalid_output]
   constraints:
     echo:
       type: object

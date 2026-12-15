@@ -1,6 +1,6 @@
 # Douve
 
-Douve is an MCP stdio tool proxy with the `mcp-guard` CLI. It connects one
+Douve is an MCP stdio tool proxy with the `douve` CLI. It connects one
 host-configured upstream command to one downstream MCP client, applies an
 optional tool allowlist and request constraints, and sanitizes tool catalogs
 and results. It is still a development spike, not a production-ready security
@@ -14,19 +14,33 @@ responsibilities.
 - `make check` checks formatting, tests, and `go vet`. `make verify` additionally runs the race detector, CGO-free cross-compilation, and `go mod verify`.
 - `go run ./testdata/mcp-server` starts a **deliberately unprotected** synthetic MCP stdio server. Use only synthetic inputs; stdout is protocol traffic, stderr is separate. Tools: `echo`, `fail`, `large`, and `wait`.
 
-Run `mcp-guard --help` for the CLI contract. From the repository root, the
-equivalent source commands are:
+From the repository root, build the CLI and validate an example policy:
 
 ```sh
-go run ./cmd/mcp-guard --check-config examples/github-actions-read-only.yaml
-go run ./cmd/mcp-guard --config policy.yaml -- ./mcp-server --stdio
+go build -trimpath -o bin/douve ./cmd/douve
+./bin/douve --help
+./bin/douve --version
+./bin/douve check examples/github-actions-read-only.yaml
+./bin/douve check --help
 ```
 
-`--check-config` validates the policy and compatible runtime limits without
-starting an upstream process. `--` separates the executable and its arguments;
-they are passed directly without a shell. Only selected host environment
-variables are passed to the child. Upstream stderr is discarded and diagnostics
-do not include local paths or raw upstream errors.
+`douve check FILE` requires exactly one explicit policy path and validates the
+policy and compatible runtime limits without starting an upstream process or
+searching for configuration. Prefix a file name beginning with `-` with `./`.
+To try the proxy, build the synthetic server and configure an MCP client to
+launch the following command; use synthetic data only:
+
+```sh
+go build -trimpath -o bin/synthetic-server ./testdata/mcp-server
+./bin/douve --config examples/github-actions-read-only.yaml -- ./bin/synthetic-server
+```
+
+The example policy does not allow the synthetic server's tools. To experiment
+with those tools, choose a suitable synthetic policy or omit `--config` as
+described below. `--` separates the executable and its arguments; they are
+passed directly without a shell. Only selected host environment variables are
+passed to the child. Upstream stderr is discarded and diagnostics do not
+include local paths or raw upstream errors.
 
 Without `--config`, every discovered tool is eligible, so this mode is not
 read-only and has no business allowlist. With an explicit policy, `tools.allow`

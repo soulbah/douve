@@ -1,10 +1,10 @@
 # Example policies and local fixtures
 
 These are synthetic starting points, not deployable defaults. Do not connect
-them to real infrastructure. The `mcp-guard` CLI currently assembles a stdio
+them to real infrastructure. The `douve` CLI currently assembles a stdio
 proxy, policy engine, bounded transport, and response sanitizer, but this
 development spike is not production-ready and is not an operating-system
-sandbox. Run `mcp-guard --check-config <path>` to validate a policy without
+sandbox. Run `douve check <path>` to validate a policy without
 starting an upstream process.
 
 Without a policy, every discovered tool is eligible, so this is **not** a
@@ -15,11 +15,11 @@ deliberately rather than relying on the absence of one.
 For a local synthetic process, use the test server only with synthetic inputs:
 
 ```sh
-go build -trimpath -o ./mcp-server ./testdata/mcp-server
-go run ./cmd/mcp-guard -- ./mcp-server
+go build -trimpath -o bin/synthetic-server ./testdata/mcp-server
+go run ./cmd/douve -- ./bin/synthetic-server
 ```
 
-The test server is deliberately unprotected; `mcp-guard` remains a spike and
+The test server is deliberately unprotected; `douve` remains a spike and
 must not be treated as a production security boundary.
 
 | File | Intended access | Important boundary |
