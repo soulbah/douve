@@ -101,6 +101,7 @@ function Expand-VerifiedBinary {
 }
 
 Add-Type -AssemblyName System.Net.Http
+Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 

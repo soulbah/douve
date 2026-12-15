@@ -1,6 +1,6 @@
 # Contributing
 
-Start a short-lived branch from `main` and keep each pull request focused. Before opening a pull request, run:
+Start a short-lived branch from `main` using `type/description`, such as `feat/windows-support` or `fix/process-cleanup`, and keep each pull request focused. Before opening a pull request, run:
 
 ```sh
 make check

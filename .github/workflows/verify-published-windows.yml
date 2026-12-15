@@ -1,0 +1,56 @@
+name: Verify published Windows installation
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Published release tag
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            os_architecture: X64
+            machine: 34404
+          - runner: windows-11-arm
+            os_architecture: Arm64
+            machine: 43620
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - name: Install and verify published binary
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          EXPECTED_OS_ARCH: ${{ matrix.os_architecture }}
+          EXPECTED_MACHINE: ${{ matrix.machine }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RELEASE_VERSION -cnotmatch '^v[1-9][0-9]{3}\.(1[0-2]|[1-9])(0[1-9]|[12][0-9]|3[01])\.[1-9][0-9]*$') { throw 'Invalid release tag' }
+          if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -cne $env:EXPECTED_OS_ARCH) { throw 'Unexpected operating system architecture' }
+          $base = "https://github.com/soulbah/douve/releases/download/$env:RELEASE_VERSION"
+          $sums = Join-Path $env:RUNNER_TEMP 'SHA256SUMS'
+          $installer = Join-Path $env:RUNNER_TEMP 'install.ps1'
+          Invoke-WebRequest "$base/SHA256SUMS" -OutFile $sums
+          Invoke-WebRequest "$base/install.ps1" -OutFile $installer
+          $entries = @(Get-Content -LiteralPath $sums | Where-Object { $_ -cmatch '^([0-9a-fA-F]{64})  install\.ps1$' })
+          if ($entries.Count -ne 1 -or $entries[0] -cnotmatch '^([0-9a-fA-F]{64})  install\.ps1$') { throw 'Invalid installer checksum' }
+          $expected = $Matches[1]
+          if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ine $expected) { throw 'Installer checksum mismatch' }
+          $dir = Join-Path $env:RUNNER_TEMP 'douve-install'
+          & powershell -NoProfile -File $installer -Version $env:RELEASE_VERSION -InstallDir $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Published installer failed' }
+          $binary = Join-Path $dir 'douve.exe'
+          $bytes = [System.IO.File]::ReadAllBytes($binary)
+          $offset = [BitConverter]::ToInt32($bytes, 0x3c)
+          if ([BitConverter]::ToUInt16($bytes, $offset + 4) -ne [int]$env:EXPECTED_MACHINE) { throw 'Unexpected binary architecture' }
+          $output = & $binary --version
+          if ($LASTEXITCODE -ne 0 -or $output -cne "douve $($env:RELEASE_VERSION.Substring(1))") { throw 'Installed binary version mismatch' }
