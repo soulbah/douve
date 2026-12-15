@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -233,6 +234,9 @@ func TestHTTPPrivacyThroughRealCLI(t *testing.T) {
 	server, calls := syntheticHTTPServer(t, true, nil)
 	dir := t.TempDir()
 	binary := filepath.Join(dir, "douve")
+	if runtime.GOOS == "windows" {
+		binary += ".exe"
+	}
 	if output, err := exec.Command("go", "build", "-trimpath", "-o", binary, "../../cmd/douve").CombinedOutput(); err != nil {
 		t.Fatalf("build synthetic CLI: %v: %s", err, output)
 	}

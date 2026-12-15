@@ -3,6 +3,7 @@ package policy
 import (
 	"encoding/base64"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 )
@@ -11,10 +12,14 @@ const pseudonymKeyEnv = "DOUVE_PSEUDONYM_KEY"
 
 var privacyField = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,127}$`)
 
+func sameEnvName(a, b string) bool {
+	return a == b || runtime.GOOS == "windows" && strings.EqualFold(a, b)
+}
+
 // PseudonymKeyConflicts prevents the dedicated host key or its copies from
 // being used as another host-provided credential, even without a privacy policy.
 func PseudonymKeyConflicts(name, credential string, host []string) bool {
-	if name == pseudonymKeyEnv {
+	if sameEnvName(name, pseudonymKeyEnv) {
 		return true
 	}
 	if credential == "" {
@@ -22,7 +27,7 @@ func PseudonymKeyConflicts(name, credential string, host []string) bool {
 	}
 	for _, entry := range host {
 		key, value, ok := strings.Cut(entry, "=")
-		if !ok || key != pseudonymKeyEnv || value == "" {
+		if !ok || !sameEnvName(key, pseudonymKeyEnv) || value == "" {
 			continue
 		}
 		if strings.Contains(credential, value) {
@@ -91,7 +96,14 @@ func (c *Config) parsePrivacy(value any) bool {
 			}
 		}
 	}
-	return len(c.privacy.PseudonymFields) == 0 || !slices.Contains(c.passEnv, pseudonymKeyEnv)
+	if len(c.privacy.PseudonymFields) != 0 {
+		for _, name := range c.passEnv {
+			if sameEnvName(name, pseudonymKeyEnv) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // PrivacySettings obtains the dedicated key only from the trusted host snapshot.
@@ -113,7 +125,7 @@ func (c *Config) PrivacySettings(host []string) (Privacy, error) {
 	found := false
 	for _, entry := range host {
 		name, value, ok := strings.Cut(entry, "=")
-		if ok && name == pseudonymKeyEnv {
+		if ok && sameEnvName(name, pseudonymKeyEnv) {
 			if found {
 				return Privacy{}, ErrConfig
 			}

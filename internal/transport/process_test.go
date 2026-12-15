@@ -9,10 +9,9 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"os/signal"
+	"runtime"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -40,14 +39,14 @@ func TestTransportChild(t *testing.T) {
 		fmt.Printf("{\"jsonrpc\":\"2.0\",\"method\":\"ready\",\"params\":%s}\n", data)
 		_, _ = io.Copy(io.Discard, os.Stdin)
 	case "ignore":
-		signal.Ignore(syscall.SIGTERM)
+		ignoreTermination()
 		fmt.Printf("{\"jsonrpc\":\"2.0\",\"method\":\"ready\",\"params\":{\"pid\":%d}}\n", os.Getpid())
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		for {
 			time.Sleep(time.Second)
 		}
 	case "descendant":
-		signal.Ignore(syscall.SIGTERM)
+		ignoreTermination()
 		fmt.Println("ready")
 		for {
 			time.Sleep(time.Second)
@@ -81,11 +80,15 @@ func childCommand(t *testing.T, mode string) *Command {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Command{
+	tr := &Command{
 		Lifetime: context.Background(), Path: executable,
 		Args: []string{"-test.run=^TestTransportChild$"}, Env: []string{"DOUVE_TEST_CHILD=" + mode},
 		Limits: testLimits, Grace: 200 * time.Millisecond,
 	}
+	if runtime.GOOS == "windows" {
+		tr.Env = append(tr.Env, "SystemRoot="+os.Getenv("SystemRoot"))
+	}
+	return tr
 }
 
 func TestProcessEnvironmentAndSingleUse(t *testing.T) {
@@ -107,7 +110,11 @@ func TestProcessEnvironmentAndSingleUse(t *testing.T) {
 	if err := json.Unmarshal(msg.(*jsonrpc.Request).Params, &values); err != nil {
 		t.Fatal(err)
 	}
-	if values["passed"] != "synthetic-value" || values["hidden"] != "" || values["path"] != "/usr/bin:/bin" || values["lang"] != "C" || values["arg"] != "synthetic;$(not-a-command)" {
+	expectedPath := "/usr/bin:/bin"
+	if runtime.GOOS == "windows" {
+		expectedPath = ""
+	}
+	if values["passed"] != "synthetic-value" || values["hidden"] != "" || values["path"] != expectedPath || values["lang"] != "C" || values["arg"] != "synthetic;$(not-a-command)" {
 		t.Fatalf("unexpected child environment: %#v", values)
 	}
 	if _, err := tr.Connect(context.Background()); !errors.Is(err, ErrInvalidConfig) {
@@ -157,7 +164,7 @@ func TestProcessCloseAndCancellation(t *testing.T) {
 			case <-time.After(4 * time.Second):
 				t.Fatal("process shutdown exceeded bound")
 			}
-			if err := syscall.Kill(ready.PID, 0); !errors.Is(err, syscall.ESRCH) {
+			if err := processGone(ready.PID); err != nil {
 				t.Fatalf("child remains after close: %v", err)
 			}
 		})
@@ -186,8 +193,8 @@ func TestProcessGroupCleanup(t *testing.T) {
 	}
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		err := syscall.Kill(ready.Child, 0)
-		if errors.Is(err, syscall.ESRCH) {
+		err := processGone(ready.Child)
+		if err == nil {
 			break
 		}
 		if time.Now().After(deadline) {

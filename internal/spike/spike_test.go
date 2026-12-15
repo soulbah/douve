@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -96,6 +97,9 @@ func TestYAMLAndSchemaSpike(t *testing.T) {
 
 func TestMCPStdioSpike(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), "synthetic-mcp-server")
+	if runtime.GOOS == "windows" {
+		binary += ".exe"
+	}
 	build := exec.Command("go", "build", "-o", binary, "./testdata/mcp-server")
 	build.Dir = "../.."
 	if output, err := build.CombinedOutput(); err != nil {

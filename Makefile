@@ -19,7 +19,7 @@ race:
 	go test -race ./...
 
 portability:
-	@set -e; for target in darwin/arm64 linux/amd64 linux/arm64; do \
+	@set -e; for target in darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64; do \
 		os=$${target%/*}; arch=$${target#*/}; \
 		echo "Cross-compiling $$target without CGO"; \
 		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build ./...; \

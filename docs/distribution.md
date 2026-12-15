@@ -1,6 +1,6 @@
 # Distribution and updates
 
-Douve runs as a standalone binary on macOS ARM64 and Linux AMD64/ARM64.
+Douve runs as a standalone binary on macOS ARM64, Linux AMD64/ARM64, and Windows AMD64/ARM64.
 
 ## Install
 
@@ -21,6 +21,20 @@ sh install.sh --version v2026.1215.1 --prefix "$HOME/.local"
 
 The installer checks `SHA256SUMS`, installs `bin/douve` atomically under the prefix, and keeps the selected archive with its documentation and notices in `share/douve`. It requires no authentication or sudo. The release checksum detects corruption but does not independently authenticate the script or archive.
 
+### Windows
+
+In PowerShell, download and inspect the installer before running it:
+
+```powershell
+Invoke-WebRequest https://soulbah.github.io/douve/install.ps1 -OutFile install.ps1
+Get-Content .\install.ps1
+.\install.ps1
+```
+
+The installer selects the native Windows AMD64 or ARM64 archive, verifies its SHA-256 checksum, and installs `douve.exe` under `%LOCALAPPDATA%\Programs\Douve` without administrator privileges. Add that directory to your user PATH to run `douve` by name. It does not change PATH automatically. To choose another release or destination, use `.\install.ps1 -Version v2026.1215.1 -InstallDir "$HOME\tools\douve"`. The selected release must contain a Windows archive; releases published before Windows support do not. Checksums are downloaded from the same release as the archive and do not independently authenticate either the installer or archive.
+
+Windows command transport starts executable files directly, without invoking a shell or interpreting `.cmd` or `.bat` scripts. On shutdown it closes standard input, then terminates the Windows Job Object and its remaining processes after the grace period.
+
 ## Build from source
 
 Build from a checkout with Go 1.27.5 or later:
@@ -32,38 +46,39 @@ export PATH="$PWD/bin:$PATH"
 
 ## Build archives
 
-Use Go 1.27.5, Python 3 and the checked-in `go.mod` and `go.sum`. From a reviewed checkout, with a clean output directory outside the repository:
+Use Go 1.27.5, GoReleaser v2.20.6 and the checked-in `go.mod` and `go.sum`. From a reviewed checkout, the following builds a local snapshot without publishing. `--clean` removes the checkout's `dist` directory first:
 
 ```sh
-python3 scripts/package.py --version 2026.1215.1 --output /tmp/douve-release
+export DOUVE_NOTICES="$(mktemp -d)"
+export DOUVE_SNAPSHOT_VERSION=2026.1215.1
+go mod verify
+go run ./tools/release notices "$DOUVE_NOTICES"
+goreleaser release --snapshot --clean --skip=publish
+cp install.sh dist/install.sh
+cp install.ps1 dist/install.ps1
 ```
 
-The script requires that exact Go version, verifies downloaded modules, and builds with CGO disabled, trimmed paths and Git metadata disabled. It creates three archives, `install.sh` and `SHA256SUMS`, refusing to overwrite existing output. Archives contain the binary, documentation, example policies, and license and notice files for Douve, Go and linked modules. Douve is distributed under the [MIT License](../LICENSE); review the dependency terms separately.
+The notice collector requires that exact Go version. GoReleaser builds with CGO disabled, trimmed paths and Git metadata disabled. It creates three Unix tarballs, two Windows ZIP archives and `SHA256SUMS`; the commands above copy the installers alongside them. Archives contain the binary, documentation, example policies, and license and notice files for Douve, Go and linked modules. Douve is distributed under the [MIT License](../LICENSE); review the dependency terms separately.
 
-To check reproducibility, build the same checkout and toolchain into two different empty directories, then compare their contents with `diff -r`. Reproducibility does not establish authenticity.
+To check reproducibility, build the same checkout and toolchain twice and compare the resulting archives and `SHA256SUMS`. Reproducibility does not establish authenticity.
 
 ## Release workflow
 
-Use Conventional Commits for user-facing features (`feat`), fixes (`fix`) and explicit breaking changes (`!` or a `BREAKING CHANGE` footer). Other commits do not normally cause a release. Semantic-release's commit analyzer and notes generator determine whether to release and generate English notes; the calendar version is calculated separately in UTC. When no previous tag exists, notes list features and breaking changes; later notes also include fixes. For example, the first two releases on 2026-12-15 are `v2026.1215.1` and `v2026.1215.2`; the first on 2027-01-05 is `v2027.105.1`. Preview with a full local history and tags:
+Use Conventional Commits for user-facing features (`feat`), fixes (`fix`) and explicit breaking changes (`!` or a `BREAKING CHANGE` footer). Other commits do not normally cause a release. The release tool generates English notes and calculates the calendar version in UTC. When no previous tag exists, notes list features and breaking changes; later notes also include fixes. For example, the first two releases on 2026-12-15 are `v2026.1215.1` and `v2026.1215.2`; the first on 2027-01-05 is `v2027.105.1`. Preview with a full local history and tags:
 
 ```sh
-npm ci
-node scripts/preview-release.mjs dev
+go run ./tools/release preview
 ```
 
-CI checks pull requests and pushes to `dev` and `main`. Contributions are squash-merged to `dev`; promote the same content with a pull request from this repository's `dev` branch to `main`, merged with a merge commit (not squash):
-
-```sh
-gh pr create --base main --head dev
-```
-
-The `promotion` check rejects other PR sources to `main`. Configure GitHub branch rules or rulesets for **both** `dev` and `main` to require pull requests and the `verify` and `promotion` checks, prohibit direct pushes, and restrict bypasses. Do not require branches to be up to date before merging: the previous promotion merge commit exists only on `main`. GitHub merge-method availability is repository-wide, so reviewers must select squash for contributions and a merge commit for promotions; these branch checks do not enforce merge method. Verify rules and repository plan support before relying on them.
+CI checks pull requests and pushes to `main`, including native Windows AMD64 and ARM64 jobs; see [CONTRIBUTING.md](../CONTRIBUTING.md) for the contribution process. Protect `main` with pull requests and the `verify` and Windows checks, prohibit direct pushes, and restrict bypasses. The existing required `promotion` check is temporarily retained as a compatibility check without a source-branch restriction; remove it from branch protection before removing the compatibility job. Verify rules and repository plan support before relying on them.
 
 Only a successful `main` push workflow can publish, using the same checked revision. Releases are serialized; reruns resume an incomplete draft, and published releases are not recreated. A later main push includes unreleased commits if an older workflow is superseded. No version commit or automatic back-merge is created. Tags and GitHub Releases are created only by that job. If an older run created a tag or draft but did not publish it, rerun that workflow first, then rerun the latest main workflow.
 
+Future releases include GitHub provenance attestations for their archives. After downloading an archive from an attested release, verify it with `gh attestation verify ARCHIVE --repo soulbah/douve`. The first release predates these attestations.
+
 ## Security updates
 
-Review changes to the Go toolchain and each direct and transitive dependency, their API and licenses, release advisories and vulnerability findings before upgrading. Pin approved versions in `go.mod` and `go.sum`, update the pinned toolchain in the packaging script and CI together, then run `make verify`, targeted fuzzing and the pinned vulnerability scanner:
+Review changes to the Go toolchain and each direct and transitive dependency, their API and licenses, release advisories and vulnerability findings before upgrading. Pin approved versions in `go.mod` and `go.sum`, update the pinned toolchain in the notice collector and CI together, then run `make verify`, targeted fuzzing and the pinned vulnerability scanner:
 
 ```sh
 GOTOOLCHAIN=go1.27.5 go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...

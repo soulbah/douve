@@ -2,14 +2,11 @@ package transport
 
 import (
 	"context"
-	"errors"
-	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -57,36 +54,12 @@ func (t *Command) Connect(ctx context.Context) (mcp.Connection, error) {
 	if err != nil {
 		return nil, ErrProcess
 	}
-	cmd := exec.Command(executable, t.Args...)
-	cmd.Env = env
-	cmd.WaitDelay = t.Grace
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	stderr, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	p, err := startProcess(executable, t.Args, env, t.Grace)
 	if err != nil {
 		return nil, ErrProcess
 	}
-	cmd.Stderr = stderr
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		_ = stderr.Close()
-		return nil, ErrProcess
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		_ = stdin.Close()
-		_ = stderr.Close()
-		return nil, ErrProcess
-	}
-	if err := cmd.Start(); err != nil {
-		_ = stdin.Close()
-		_ = stdout.Close()
-		_ = stderr.Close()
-		return nil, ErrProcess
-	}
-	_ = stderr.Close()
 	t.used = true
-	p := &process{cmd: cmd, stdin: stdin, stdout: stdout, grace: t.Grace}
-	conn := newConnection(stdout, stdin, t.Limits, p.close)
+	conn := newConnection(p.stdout, p.stdin, t.Limits, p.close)
 	lifetime := t.Lifetime
 	go func() {
 		select {
@@ -104,16 +77,23 @@ func (t *Command) Connect(ctx context.Context) (mcp.Connection, error) {
 
 func childEnv(values []string) ([]string, string, error) {
 	path := "/usr/bin:/bin"
+	if runtime.GOOS == "windows" {
+		path = ""
+	}
 	lang := "C"
 	seen := make(map[string]bool)
 	var extra []string
 	for _, entry := range values {
 		name, value, ok := strings.Cut(entry, "=")
-		if !ok || !validEnvName(name) || seen[name] || strings.ContainsRune(value, 0) {
+		key := name
+		if runtime.GOOS == "windows" {
+			key = strings.ToUpper(name)
+		}
+		if !ok || !validEnvName(name) || seen[key] || strings.ContainsRune(value, 0) {
 			return nil, "", ErrInvalidConfig
 		}
-		seen[name] = true
-		switch name {
+		seen[key] = true
+		switch key {
 		case "PATH":
 			path = value
 		case "LANG":
@@ -140,71 +120,29 @@ func validEnvName(name string) bool {
 }
 
 func resolveExecutable(name, path string) (string, error) {
-	if strings.ContainsRune(name, '/') {
+	if strings.ContainsRune(name, '/') || runtime.GOOS == "windows" && (strings.ContainsRune(name, '\\') || filepath.VolumeName(name) != "") {
+		if runtime.GOOS == "windows" && filepath.Ext(name) == "" {
+			if info, err := os.Stat(name + ".exe"); err == nil && info.Mode().IsRegular() {
+				return name + ".exe", nil
+			}
+		}
 		return name, nil
 	}
 	for _, dir := range filepath.SplitList(path) {
 		if !filepath.IsAbs(dir) {
 			continue
 		}
-		candidate := filepath.Join(dir, name)
-		info, err := os.Stat(candidate)
-		if err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0111 != 0 {
-			return candidate, nil
+		candidates := []string{name}
+		if runtime.GOOS == "windows" && filepath.Ext(name) == "" {
+			candidates = append(candidates, name+".exe")
+		}
+		for _, candidate := range candidates {
+			candidate = filepath.Join(dir, candidate)
+			info, err := os.Stat(candidate)
+			if err == nil && info.Mode().IsRegular() && (runtime.GOOS == "windows" || info.Mode().Perm()&0111 != 0) {
+				return candidate, nil
+			}
 		}
 	}
 	return "", ErrProcess
-}
-
-type process struct {
-	cmd    *exec.Cmd
-	stdin  io.WriteCloser
-	stdout io.ReadCloser
-	grace  time.Duration
-}
-
-func (p *process) close() error {
-	stdinErr := p.stdin.Close()
-	// Keep the direct child unreaped until after group cleanup so its process
-	// group ID cannot be reused for an unrelated process.
-	time.Sleep(p.grace)
-	termErr := syscall.Kill(-p.cmd.Process.Pid, syscall.SIGTERM)
-	time.Sleep(p.grace)
-	killErr := syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL)
-	done := make(chan error, 1)
-	go func() { done <- p.cmd.Wait() }()
-	timer := time.NewTimer(p.grace)
-	defer timer.Stop()
-	var waitErr error
-	select {
-	case waitErr = <-done:
-	case <-timer.C:
-		_ = p.stdout.Close()
-		return ErrProcess
-	}
-	_ = p.stdout.Close()
-	if stdinErr != nil || !acceptableSignalError(termErr) || !acceptableSignalError(killErr) {
-		return ErrProcess
-	}
-	// On macOS, signaling a group containing only an exited child can return
-	// EPERM. After reaping, a non-mutating probe must confirm the group is gone.
-	if (errors.Is(termErr, syscall.EPERM) || errors.Is(killErr, syscall.EPERM)) &&
-		!errors.Is(syscall.Kill(-p.cmd.Process.Pid, 0), syscall.ESRCH) {
-		return ErrProcess
-	}
-	if waitErr != nil {
-		var exit *exec.ExitError
-		if !errors.As(waitErr, &exit) {
-			return ErrProcess
-		}
-		status, ok := exit.Sys().(syscall.WaitStatus)
-		if !ok || !status.Signaled() || (status.Signal() != syscall.SIGTERM && status.Signal() != syscall.SIGKILL) {
-			return ErrProcess
-		}
-	}
-	return nil
-}
-
-func acceptableSignalError(err error) bool {
-	return err == nil || errors.Is(err, syscall.ESRCH) || errors.Is(err, syscall.EPERM)
 }

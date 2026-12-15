@@ -28,7 +28,7 @@ curl -fsSL https://soulbah.github.io/douve/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-[Installation options and source builds](docs/distribution.md) for macOS ARM64 and Linux AMD64/ARM64.
+[Installation options and source builds](docs/distribution.md) for macOS ARM64, Linux AMD64/ARM64, and Windows AMD64/ARM64.
 
 ## Give your agent access to logs
 
@@ -71,6 +71,8 @@ Reconnect your client. It should list only `get_service_logs` for this connectio
 ## License
 
 Douve is distributed under the [MIT License](LICENSE). Dependencies have their own licenses and notices, included in the release archives.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) to contribute.
 
 ## Acknowledgments
 
