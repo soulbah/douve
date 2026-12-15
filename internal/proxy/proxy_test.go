@@ -1,0 +1,543 @@
+package proxy
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"example.com/douve/internal/policy"
+	"example.com/douve/internal/transport"
+)
+
+var (
+	proxyTestEchoCalls    atomic.Int32
+	proxyTestBlockedCalls atomic.Int32
+)
+
+type proxyEchoInput struct {
+	Value string `json:"value"`
+}
+
+type proxyEchoOutput struct {
+	Value string `json:"value"`
+}
+
+type proxyEmptyInput struct{}
+
+type proxyProtectedOutput struct {
+	Password string `json:"password"`
+	Status   string `json:"status"`
+}
+
+type proxyCounterOutput struct {
+	EchoCalls    int `json:"echo_calls"`
+	BlockedCalls int `json:"blocked_calls"`
+}
+
+type proxyValueOutput struct {
+	Value string `json:"value"`
+}
+
+func TestProxyChild(t *testing.T) {
+	if !slices.Contains(os.Args, "proxy-child") {
+		return
+	}
+	server := mcp.NewServer(&mcp.Implementation{Name: "synthetic-upstream", Version: "test"}, &mcp.ServerOptions{
+		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
+	})
+	mcp.AddTool(server, &mcp.Tool{Name: "echo"}, func(_ context.Context, _ *mcp.CallToolRequest, input proxyEchoInput) (*mcp.CallToolResult, proxyEchoOutput, error) {
+		proxyTestEchoCalls.Add(1)
+		return nil, proxyEchoOutput{Value: input.Value}, nil
+	})
+	mcp.AddTool(server, &mcp.Tool{Name: "protected"}, func(_ context.Context, _ *mcp.CallToolRequest, _ proxyEmptyInput) (*mcp.CallToolResult, proxyProtectedOutput, error) {
+		return nil, proxyProtectedOutput{Password: "SYNTHETIC_PASSWORD_MARKER", Status: "ok"}, nil
+	})
+	mcp.AddTool(server, &mcp.Tool{Name: "custom"}, func(_ context.Context, _ *mcp.CallToolRequest, _ proxyEmptyInput) (*mcp.CallToolResult, proxyValueOutput, error) {
+		return nil, proxyValueOutput{Value: "SYNTHETIC_RULE_MARKER"}, nil
+	})
+	mcp.AddTool(server, &mcp.Tool{Name: "fail"}, func(_ context.Context, _ *mcp.CallToolRequest, _ proxyEmptyInput) (*mcp.CallToolResult, any, error) {
+		return nil, nil, errors.New("SYNTHETIC_ERROR_MARKER")
+	})
+	mcp.AddTool(server, &mcp.Tool{Name: "error_details"}, func(_ context.Context, _ *mcp.CallToolRequest, _ proxyEmptyInput) (*mcp.CallToolResult, any, error) {
+		return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: "private diagnostic marker"}}}, nil, nil
+	})
+	mcp.AddTool(server, &mcp.Tool{Name: "environment"}, func(_ context.Context, _ *mcp.CallToolRequest, _ proxyEmptyInput) (*mcp.CallToolResult, proxyValueOutput, error) {
+		return nil, proxyValueOutput{Value: os.Getenv("SYNTHETIC_ENV_MARKER")}, nil
+	})
+	mcp.AddTool(server, &mcp.Tool{Name: "counter"}, func(_ context.Context, _ *mcp.CallToolRequest, _ proxyEmptyInput) (*mcp.CallToolResult, proxyCounterOutput, error) {
+		return nil, proxyCounterOutput{EchoCalls: int(proxyTestEchoCalls.Load()), BlockedCalls: int(proxyTestBlockedCalls.Load())}, nil
+	})
+	mcp.AddTool(server, &mcp.Tool{Name: "blocked"}, func(_ context.Context, _ *mcp.CallToolRequest, _ proxyEmptyInput) (*mcp.CallToolResult, proxyValueOutput, error) {
+		proxyTestBlockedCalls.Add(1)
+		return nil, proxyValueOutput{Value: "unexpected"}, nil
+	})
+	server.AddTool(&mcp.Tool{
+		Name:        "invalid_output",
+		InputSchema: map[string]any{"type": "object", "additionalProperties": false},
+		OutputSchema: map[string]any{
+			"type":                 "object",
+			"properties":           map[string]any{"status": map[string]any{"type": "string"}},
+			"required":             []string{"status"},
+			"additionalProperties": false,
+		},
+	}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return &mcp.CallToolResult{
+			Content:           []mcp.Content{&mcp.TextContent{Text: "SYNTHETIC_INVALID_OUTPUT_MARKER"}},
+			StructuredContent: map[string]any{"status": 42},
+		}, nil
+	})
+	for i := 0; i < 40; i++ {
+		name := fmt.Sprintf("page_%02d", i)
+		server.AddTool(&mcp.Tool{
+			Name:        name,
+			InputSchema: map[string]any{"type": "object", "additionalProperties": false},
+		}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return &mcp.CallToolResult{
+				Content:           []mcp.Content{&mcp.TextContent{Text: "synthetic"}},
+				StructuredContent: map[string]any{"ok": true},
+			}, nil
+		})
+	}
+	fmt.Fprintln(os.Stderr, "SYNTHETIC_CHILD_STDERR_MARKER")
+	_ = server.Run(context.Background(), &mcp.StdioTransport{})
+	os.Exit(0)
+}
+
+func TestRunStdioFiltersAndSanitizes(t *testing.T) {
+	config := loadProxyPolicy(t, 4, "5s")
+	hostEnv := []string{
+		"PATH=/usr/bin:/bin",
+		"SYNTHETIC_ENV_MARKER=SYNTHETIC_ENV_SECRET_MARKER",
+	}
+	session, stderr, closeProxy := startProxy(t, config, hostEnv)
+	defer closeProxy()
+
+	initialize := session.InitializeResult()
+	if initialize == nil || initialize.ServerInfo == nil || initialize.ServerInfo.Name != "mcp-guard" ||
+		initialize.Capabilities == nil || initialize.Capabilities.Tools == nil ||
+		initialize.Capabilities.Tools.ListChanged || initialize.Capabilities.Prompts != nil ||
+		initialize.Capabilities.Resources != nil || initialize.Capabilities.Logging != nil {
+		t.Fatal("proxy exposed upstream identity or unsupported capabilities")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := session.ListResources(ctx, nil); err == nil {
+		t.Fatal("unsupported resources channel was accepted")
+	}
+	if _, err := session.ListPrompts(ctx, nil); err == nil {
+		t.Fatal("unsupported prompts channel was accepted")
+	}
+	list, err := session.ListTools(ctx, &mcp.ListToolsParams{})
+	if err != nil {
+		t.Fatalf("list filtered tools: %v", err)
+	}
+	names := make(map[string]bool, len(list.Tools))
+	for _, tool := range list.Tools {
+		names[tool.Name] = true
+	}
+	for _, name := range []string{"echo", "protected", "custom", "fail", "environment", "counter", "invalid_output"} {
+		if !names[name] {
+			t.Fatalf("allowed tool %q missing from catalog", name)
+		}
+	}
+	if names["blocked"] {
+		t.Fatal("disallowed tool appeared in catalog")
+	}
+
+	echo := callProxyTool(t, session, "echo", map[string]any{"value": "SYNTHETIC_ALLOWED"})
+	if echo.IsError || structuredString(t, echo, "value") != "SYNTHETIC_ALLOWED" {
+		t.Fatal("valid synthetic call failed")
+	}
+	invalid := callProxyTool(t, session, "echo", map[string]any{"value": "SYNTHETIC_REJECTED"})
+	if !invalid.IsError || strings.Contains(encodedResult(t, invalid), "SYNTHETIC_REJECTED") {
+		t.Fatal("policy-invalid arguments were forwarded or exposed")
+	}
+	blocked := callProxyTool(t, session, "blocked", map[string]any{})
+	if !blocked.IsError {
+		t.Fatal("disallowed tool call was not denied")
+	}
+	counter := callProxyTool(t, session, "counter", map[string]any{})
+	if structuredString(t, counter, "echo_calls") != "1" || structuredString(t, counter, "blocked_calls") != "0" {
+		t.Fatal("invalid or denied calls reached the upstream")
+	}
+
+	protected := callProxyTool(t, session, "protected", map[string]any{})
+	if protected.IsError || structuredString(t, protected, "password") != "[MASKED]" ||
+		strings.Contains(encodedResult(t, protected), "SYNTHETIC_PASSWORD_MARKER") {
+		t.Fatal("sensitive values were not removed from all result channels")
+	}
+	custom := callProxyTool(t, session, "custom", map[string]any{})
+	if custom.IsError || structuredString(t, custom, "value") != "[MASKED]" ||
+		strings.Contains(encodedResult(t, custom), "SYNTHETIC_RULE_MARKER") {
+		t.Fatalf("custom redaction rules were not applied: %#v", custom)
+	}
+	failed := callProxyTool(t, session, "fail", map[string]any{})
+	if !failed.IsError || strings.Contains(encodedResult(t, failed), "SYNTHETIC_ERROR_MARKER") {
+		t.Fatal("upstream tool error leaked")
+	}
+	environment := callProxyTool(t, session, "environment", map[string]any{})
+	if environment.IsError || structuredString(t, environment, "value") != "" ||
+		strings.Contains(encodedResult(t, environment), "SYNTHETIC_ENV_SECRET_MARKER") {
+		t.Fatal("unapproved host environment reached the upstream")
+	}
+	invalidOutput := callProxyTool(t, session, "invalid_output", map[string]any{})
+	if !invalidOutput.IsError || strings.Contains(encodedResult(t, invalidOutput), "SYNTHETIC_INVALID_OUTPUT_MARKER") ||
+		strings.Contains(encodedResult(t, invalidOutput), "42") {
+		t.Fatal("invalid structured output was not rejected safely")
+	}
+	if strings.Contains(stderr.String(), "SYNTHETIC_") || strings.Contains(stderr.String(), "synthetic-upstream") {
+		t.Fatal("stderr or upstream identity leaked into proxy diagnostics")
+	}
+	if !strings.Contains(stderr.String(), `event=tool_call`) || !strings.Contains(stderr.String(), `event=tool_denied`) {
+		t.Fatal("enabled audit did not record tool decisions")
+	}
+}
+
+func TestValidateConfigRejectsUnsupportedBounds(t *testing.T) {
+	for _, limits := range []string{
+		"max_response_bytes: 16777217",
+		"max_request_bytes: 67108864",
+		"max_depth: 129",
+		"max_concurrent_calls: 33",
+	} {
+		config, err := policy.Load(strings.NewReader("version: 1\nlimits:\n  " + limits + "\n"))
+		if err != nil {
+			t.Fatalf("load synthetic config %q: %v", limits, err)
+		}
+		if err := ValidateConfig(config, []string{"PATH=/usr/bin:/bin"}); !errors.Is(err, ErrConfig) {
+			t.Fatalf("unsupported limit accepted: %s (%v)", limits, err)
+		}
+	}
+}
+
+func TestNoPolicyPassesAllToolsAndCatalogIsPaged(t *testing.T) {
+	session, _, closeProxy := startProxy(t, nil, []string{"PATH=/usr/bin:/bin"})
+	defer closeProxy()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cursor := ""
+	names := make(map[string]bool)
+	for page := 0; page < 3; page++ {
+		result, err := session.ListTools(ctx, &mcp.ListToolsParams{Cursor: cursor})
+		if err != nil {
+			t.Fatalf("list synthetic catalog page %d: %v", page, err)
+		}
+		if page == 0 && (len(result.Tools) != catalogPageSize || result.NextCursor == "") {
+			t.Fatal("local tool catalog was not paginated")
+		}
+		for _, tool := range result.Tools {
+			if names[tool.Name] {
+				t.Fatalf("duplicate tool %q across pages", tool.Name)
+			}
+			names[tool.Name] = true
+		}
+		cursor = result.NextCursor
+		if cursor == "" {
+			break
+		}
+	}
+	if len(names) != 49 || cursor != "" {
+		t.Fatalf("unconfigured mode exposed %d tools across incomplete pages", len(names))
+	}
+}
+
+func TestLoadedEmptyAllowlistDeniesEveryTool(t *testing.T) {
+	config, err := policy.Load(strings.NewReader("version: 1\ntools: {allow: []}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, _, closeProxy := startProxy(t, config, []string{"PATH=/usr/bin:/bin"})
+	defer closeProxy()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	result, err := session.ListTools(ctx, &mcp.ListToolsParams{})
+	if err != nil || len(result.Tools) != 0 || result.NextCursor != "" {
+		t.Fatal("an explicitly empty allowlist did not deny every tool")
+	}
+	denied := callProxyTool(t, session, "echo", map[string]any{"value": "SYNTHETIC_ALLOWED"})
+	if !denied.IsError {
+		t.Fatal("an explicitly empty allowlist permitted a tool call")
+	}
+}
+
+func TestUpstreamToolErrorIsNotRelayedWithoutCustomRules(t *testing.T) {
+	session, _, closeProxy := startProxy(t, nil, []string{"PATH=/usr/bin:/bin"})
+	defer closeProxy()
+	result := callProxyTool(t, session, "error_details", map[string]any{})
+	encoded, err := json.Marshal(result)
+	if err != nil || !result.IsError || strings.Contains(string(encoded), "private diagnostic marker") {
+		t.Fatal("upstream tool error was relayed")
+	}
+}
+
+func TestAuditDisabled(t *testing.T) {
+	config, err := policy.Load(strings.NewReader("version: 1\ntools: {allow: [echo]}\naudit: {enabled: false}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, stderr, closeProxy := startProxy(t, config, []string{"PATH=/usr/bin:/bin"})
+	_ = callProxyTool(t, session, "echo", map[string]any{"value": "synthetic"})
+	closeProxy()
+	if stderr.String() != "" {
+		t.Fatal("disabled audit emitted diagnostics")
+	}
+}
+
+func TestToolHandlerBoundsConcurrencyAndCalls(t *testing.T) {
+	config := loadProxyPolicy(t, 1, "100ms")
+	runtime, err := prepare(config, []string{"PATH=/usr/bin:/bin"})
+	if err != nil {
+		t.Fatalf("prepare synthetic policy: %v", err)
+	}
+	engine, err := policy.New(config, []policy.Tool{{
+		Name:        "echo",
+		InputSchema: json.RawMessage(`{"type":"object","properties":{"value":{"type":"string"}},"required":["value"],"additionalProperties":false}`),
+	}})
+	if err != nil {
+		t.Fatalf("build synthetic engine: %v", err)
+	}
+	caller := &blockingCaller{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+		result: &mcp.CallToolResult{
+			Content:           []mcp.Content{&mcp.TextContent{Text: "synthetic"}},
+			StructuredContent: map[string]any{"value": "synthetic"},
+		},
+	}
+	handler := toolHandler("echo", engine, runtime, caller, make(chan struct{}, 1), auditLog{})
+	request := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{
+		Name:      "echo",
+		Arguments: json.RawMessage(`{"value":"SYNTHETIC_ALLOWED"}`),
+	}}
+	firstDone := make(chan *mcp.CallToolResult, 1)
+	go func() {
+		result, _ := handler(context.Background(), request)
+		firstDone <- result
+	}()
+	select {
+	case <-caller.started:
+	case <-time.After(time.Second):
+		t.Fatal("first upstream call did not start")
+	}
+	second, err := handler(context.Background(), request)
+	if err != nil || second == nil || !second.IsError || caller.calls.Load() != 1 {
+		t.Fatal("concurrency limit did not reject the second call before upstream")
+	}
+	close(caller.release)
+	select {
+	case result := <-firstDone:
+		if result == nil || result.IsError {
+			t.Fatal("first upstream call did not complete")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("first upstream call did not finish")
+	}
+
+	timeoutCaller := &blockingCaller{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+		result:  caller.result,
+	}
+	timeoutHandler := toolHandler("echo", engine, runtime, timeoutCaller, make(chan struct{}, 1), auditLog{})
+	timed, err := timeoutHandler(context.Background(), request)
+	if err != nil || timed == nil || !timed.IsError || timeoutCaller.calls.Load() != 1 {
+		t.Fatal("timed-out upstream call did not return a safe tool error")
+	}
+}
+
+type blockingCaller struct {
+	started chan struct{}
+	release chan struct{}
+	calls   atomic.Int32
+	result  *mcp.CallToolResult
+}
+
+func (c *blockingCaller) CallTool(ctx context.Context, _ *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+	if c.calls.Add(1) == 1 {
+		close(c.started)
+	}
+	select {
+	case <-c.release:
+		return c.result, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func loadProxyPolicy(t *testing.T, concurrent int, timeout string) *policy.Config {
+	t.Helper()
+	dir := t.TempDir()
+	rules := `[[rules]]
+id = "synthetic-markers"
+	regex = "SYNTHETIC_[A-Z_]+_MARKER"
+`
+	if err := os.WriteFile(filepath.Join(dir, "rules.toml"), []byte(rules), 0600); err != nil {
+		t.Fatal(err)
+	}
+	data := fmt.Sprintf(`version: 1
+redaction:
+  replacement: "[MASKED]"
+  rules_file: rules.toml
+tools:
+  allow: [echo, protected, custom, fail, environment, counter, invalid_output]
+  constraints:
+    echo:
+      type: object
+      properties:
+        value: {type: string, const: SYNTHETIC_ALLOWED}
+      required: [value]
+      additionalProperties: false
+limits:
+  max_concurrent_calls: %d
+  call_timeout: %s
+audit:
+  enabled: true
+`, concurrent, timeout)
+	configPath := filepath.Join(dir, "policy.yaml")
+	if err := os.WriteFile(configPath, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	config, err := policy.LoadFile(configPath)
+	if err != nil {
+		t.Fatalf("load synthetic proxy policy: %v", err)
+	}
+	return config
+}
+
+func startProxy(t *testing.T, config *policy.Config, hostEnv []string) (*mcp.ClientSession, *lockedBuffer, func()) {
+	t.Helper()
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxyInput, clientOutput, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientInput, proxyOutput, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	stderr := &lockedBuffer{}
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, Options{
+			Config:  config,
+			Command: []string{executable, "-test.run=^TestProxyChild$", "--", "proxy-child"},
+			HostEnv: hostEnv,
+			Stdin:   proxyInput,
+			Stdout:  proxyOutput,
+			Stderr:  stderr,
+			Version: "test",
+		})
+	}()
+
+	connectCtx, connectCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer connectCancel()
+	client := mcp.NewClient(&mcp.Implementation{Name: "synthetic-client", Version: "test"}, &mcp.ClientOptions{
+		Capabilities:   &mcp.ClientCapabilities{},
+		MultiRoundTrip: &mcp.MultiRoundTripOptions{Disabled: true},
+	})
+	session, err := client.Connect(connectCtx, &transport.IO{
+		Reader: clientInput,
+		Writer: clientOutput,
+		Limits: transport.Limits{ReadBytes: 2 << 20, WriteBytes: 2 << 20, ReadDepth: 256, WriteDepth: 256},
+	}, nil)
+	if err != nil {
+		cancel()
+		_ = proxyInput.Close()
+		_ = proxyOutput.Close()
+		_ = clientInput.Close()
+		_ = clientOutput.Close()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("proxy did not stop after failed initialization")
+		}
+		t.Fatalf("connect synthetic client: %v", err)
+	}
+	closeProxy := func() {
+		_ = session.Close()
+		cancel()
+		_ = proxyInput.Close()
+		_ = proxyOutput.Close()
+		_ = clientInput.Close()
+		_ = clientOutput.Close()
+		select {
+		case runErr := <-done:
+			if runErr != nil {
+				t.Errorf("proxy returned an error on client shutdown: %v", runErr)
+			}
+		case <-time.After(10 * time.Second):
+			t.Error("proxy did not stop after client shutdown")
+		}
+	}
+	return session, stderr, closeProxy
+}
+
+func callProxyTool(t *testing.T, session *mcp.ClientSession, name string, arguments any) *mcp.CallToolResult {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: arguments})
+	if err != nil {
+		t.Fatalf("call synthetic tool %q: %v", name, err)
+	}
+	if result == nil {
+		t.Fatalf("tool %q returned no result", name)
+	}
+	return result
+}
+
+func encodedResult(t *testing.T, result *mcp.CallToolResult) string {
+	t.Helper()
+	encoded, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(encoded)
+}
+
+func structuredString(t *testing.T, result *mcp.CallToolResult, key string) string {
+	t.Helper()
+	structured, ok := result.StructuredContent.(map[string]any)
+	if !ok {
+		t.Fatalf("structured content for %q has type %T", key, result.StructuredContent)
+	}
+	value, ok := structured[key]
+	if !ok {
+		t.Fatalf("structured content missing %q", key)
+	}
+	return fmt.Sprint(value)
+}
+
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+func (b *lockedBuffer) Write(value []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(value)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}

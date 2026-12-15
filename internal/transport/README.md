@@ -9,8 +9,8 @@ a raw proxy.
 - `IO` connects one SDK server or client to owned `io.ReadCloser` and
   `io.WriteCloser` streams. Their `Close` methods must unblock pending I/O.
 - `Command` starts one trusted host-configured executable for an SDK client.
-  Supply a lifetime context, executable, argument vector, explicit `PassEnv`
-  names, directional `Limits`, and a positive `Grace` no greater than
+  Supply a lifetime context, executable, argument vector, explicit
+  `NAME=value` environment entries, directional `Limits`, and a positive `Grace` no greater than
   `MaxGrace`. A transport instance is single-use. Do not mutate it after
   connecting. The application must close its SDK session on EOF, shutdown,
   failure, or downstream disconnect.
@@ -38,11 +38,12 @@ a raw proxy.
   request, method-not-found, and invalid-params codes are retained. The SDK
   and application can still produce errors containing untrusted data: callers
   must replace those errors before logging or returning them.
-- `Command` inherits only `PATH=/usr/bin:/bin` and `LANG=C`, plus explicitly
-  named existing variables. Explicit `PATH` or `LANG` replaces the default.
-  Missing, duplicate, or invalid names are errors. Bare executables are
-  resolved only in absolute directories of that selected PATH. Arguments are
-  passed directly without a shell. Child stderr goes to the null device.
+- `Command` starts with only `PATH=/usr/bin:/bin` and `LANG=C`, plus the exact
+  environment entries supplied by its caller. Explicit `PATH` or `LANG`
+  replaces the default. Missing separators, duplicate or invalid names, and
+  NUL values are errors. Bare executables are resolved only in absolute
+  directories of that selected PATH. Arguments are passed directly without a
+  shell. Child stderr goes to the null device.
 - On close or lifetime cancellation the child's stdin is closed, then its
   process group receives TERM after one grace period and KILL after another.
   The direct child is reaped, and shutdown waits at most one more grace period

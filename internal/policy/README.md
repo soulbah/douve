@@ -1,25 +1,27 @@
 # Policy package
 
-This package is an integration component, not an MCP guard or a proxy. It
-does not launch a server, filter tool metadata, sanitize responses, enforce
-concurrency or timeouts, or implement audit logging.
+This package provides the host-policy parser and tool-schema validator. The
+`internal/proxy` package assembles it with the bounded stdio transport and
+sanitizer; the policy package alone is not a guard or a complete security
+boundary.
 
 ## Integration contract
 
 1. Load a trusted host policy with `Load`. Pass `nil` to `New` only when no
    policy was supplied: all discovered tools are then eligible. A loaded
    policy with an absent or empty `tools.allow` permits no tools.
-2. Obtain `Settings` and initialize `NewRedactor` once during assembly.
-   `Environment` selects the child environment from a trusted host snapshot.
-3. Bound upstream discovery and build `[]Tool` from the exact raw input and
-   optional output schema bytes, then call `New`. Filter discovery using
-   `Names` or `Allowed`; independently sanitize or reject all tool metadata.
+2. Obtain `Settings` and select the child environment from a trusted host
+   snapshot with `Environment`. `NewRedactor` remains available to standalone
+   users; the assembled proxy passes additive custom rules to the sanitizer.
+3. Bound and paginate upstream discovery, build `[]Tool` from SDK schemas, and
+   call `New`. The proxy filters the catalog, sanitizes the allowed tools, and
+   builds a second engine from the sanitized schemas before advertising them.
 4. Before **every** forwarding, call `ValidateCall` with the exact request
    argument bytes to be forwarded. Do not forward on any error or replace
    rejected arguments with defaults.
-5. After sanitization, call `ValidateOutput` for each `structuredContent`
-   object, and refuse the complete response on error. If no output schema was
-   advertised, this checks only that the object is valid bounded JSON.
+5. After sanitization, validate `structuredContent` against its declared
+   output schema, when present, and refuse the complete response on error.
+   The current policy validator supports object-shaped structured output.
 
 `SDKCatalog`, `ValidateSDKCall`, and `ValidateSDKOutput` are convenience
 adapters for SDK values. `ValidateSDKCall` returns the exact bytes to forward.
@@ -50,15 +52,29 @@ and cannot exceed 64 MiB per frame, depth 256, 256 concurrent calls or a
 four concurrent calls and a 60-second timeout. Audit defaults to enabled.
 
 The default replacement is `[REDACTED]`. Additional `sensitive_fields` extend
-the default list; they do not replace it. Betterleaks default rules are
-precompiled by `NewRedactor`. `rules_file` is explicitly rejected: the
-pinned API cannot establish that combining arbitrary custom rules or
-successive scans preserves all default and custom detections. Do not silently
-drop the configuration or fall back to a weaker scanner.
+the default list; they do not replace it. `redaction.rules_file` accepts a
+bounded TOML file containing 1–64 rules with unique `id` and `regex` fields
+(and optional descriptions). Paths loaded with `LoadFile` are resolved beside
+the policy; paths loaded from an `io.Reader` are resolved from the process
+working directory. Other rule features are rejected. The rules are compiled
+as an additive Betterleaks scanner; the embedded defaults remain enabled, and
+the same configured replacement is used by both scanners.
 
-The minimal inherited environment is `PATH`, `HOME`, `TMPDIR`, `TMP`, `TEMP`,
-`LANG`, `LANGUAGE`, and `LC_*`; `upstream.pass_env` adds named host variables.
-No environment value is read from an MCP request. Policy constraints use the
+The policy loader accepts up to 64 MiB per request or response frame, depth
+256, and 256 concurrent calls. The assembled proxy validates compatibility
+before launch: response size is capped by the sanitizer at 16 MiB, request
+size must leave 64 KiB of frame overhead below the transport's 64 MiB limit,
+depth is capped at 128, and concurrency at 32. The transport applies the
+configured payload bound plus 64 KiB before SDK decoding. Catalog discovery is
+limited to 1,024 tools, 16 MiB total, 64 pages, and 4 KiB per pagination
+cursor; the local catalog is paginated in pages of 32. `--check-config`
+performs these cross-component checks without starting the upstream command.
+
+The policy selects only host-provided values named by the minimal environment
+set `PATH`, `HOME`, `TMPDIR`, `TMP`, `TEMP`, `LANG`, `LANGUAGE`, and `LC_*`;
+`upstream.pass_env` adds named host variables. The command transport receives
+explicit `NAME=value` entries and does not reread or inherit the process
+environment. No environment value is read from an MCP request. Policy constraints use the
 documented closed subset: `type`, `properties`, `required`,
 `additionalProperties: false`, `enum`, `const`, `minimum`, `maximum`,
 `minLength`, `maxLength`, `items`, `maxItems`, and anchored `pattern` up to

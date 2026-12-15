@@ -6,12 +6,15 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	blconfig "github.com/betterleaks/betterleaks/v2/config"
 	"github.com/betterleaks/betterleaks/v2/redact"
 	"go.yaml.in/yaml/v3"
 )
@@ -21,13 +24,15 @@ const (
 	maxConfigDepth = 64
 	maxSchemaBytes = 1 << 20
 	maxYAMLOpeners = 4096
+	maxRulesBytes  = 1 << 20
 )
 
 var (
 	ErrConfig      = errors.New("invalid policy configuration")
-	ErrCustomRules = errors.New("custom redaction rules cannot be composed safely")
+	ErrCustomRules = errors.New("invalid custom redaction rules")
 	envName        = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	toolName       = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+	ruleID         = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 	jsonNum        = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$`)
 )
 
@@ -49,6 +54,11 @@ type Redaction struct {
 	SensitiveFields []string
 }
 
+type CustomRule struct {
+	ID      string
+	Pattern string
+}
+
 // Config is immutable after loading. A nil Config means no policy is loaded.
 type Config struct {
 	loaded      bool
@@ -56,6 +66,8 @@ type Config struct {
 	constraints map[string]*compiledSchema
 	passEnv     []string
 	redaction   Redaction
+	customRules []CustomRule
+	rulesFile   string
 	limits      Limits
 	audit       bool
 }
@@ -94,11 +106,30 @@ func (c *Config) NewRedactor() (*redact.Redactor, error) {
 		return nil, ErrConfig
 	}
 	_, settings, _ := c.Settings()
-	r, err := redact.New(redact.WithPrecompile(), redact.WithReplacement(settings.Replacement))
+	options := []redact.Option{redact.WithPrecompile(), redact.WithReplacement(settings.Replacement)}
+	if c != nil && len(c.customRules) != 0 {
+		combined, err := blconfig.Default()
+		if err != nil {
+			return nil, errors.New("redactor initialization failed")
+		}
+		for _, rule := range c.customRules {
+			combined.Rules = append(combined.Rules, blconfig.Rule{ID: rule.ID, Regex: rule.Pattern})
+		}
+		options = append([]redact.Option{redact.WithConfig(combined)}, options...)
+	}
+	r, err := redact.New(options...)
 	if err != nil {
 		return nil, errors.New("redactor initialization failed")
 	}
 	return r, nil
+}
+
+// AdditionalRules returns a copy of the validated rules loaded from rules_file.
+func (c *Config) AdditionalRules() []CustomRule {
+	if c == nil {
+		return nil
+	}
+	return slices.Clone(c.customRules)
 }
 
 // Environment selects only the minimal execution environment and pass_env.
@@ -128,9 +159,34 @@ func (c *Config) Environment(host []string) ([]string, error) {
 	return result, nil
 }
 
-// Load parses one bounded, versioned YAML policy. A loaded policy with no
-// tools.allow permits no tools, unlike a nil *Config.
+// Load parses one bounded policy. Relative rules_file paths are resolved from
+// the process working directory because this form has no policy-file location.
 func Load(r io.Reader) (*Config, error) {
+	return load(r, ".")
+}
+
+// LoadFile parses a policy and resolves relative rules_file paths beside it.
+func LoadFile(path string) (*Config, error) {
+	if path == "" || strings.ContainsRune(path, 0) {
+		return nil, ErrConfig
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, ErrConfig
+	}
+	config, loadErr := load(file, filepath.Dir(path))
+	closeErr := file.Close()
+	if loadErr != nil {
+		return nil, loadErr
+	}
+	if closeErr != nil {
+		return nil, ErrConfig
+	}
+	return config, nil
+}
+
+// A loaded policy with no tools.allow permits no tools, unlike a nil *Config.
+func load(r io.Reader, baseDir string) (*Config, error) {
 	if r == nil {
 		return nil, ErrConfig
 	}
@@ -156,17 +212,55 @@ func Load(r io.Reader) (*Config, error) {
 			return nil, ErrConfig
 		}
 	}
-	if redaction, ok := root["redaction"].(map[string]any); ok {
-		if _, present := redaction["rules_file"]; present {
-			return nil, ErrCustomRules
-		}
-	}
 	c := defaults()
 	if !c.parseUpstream(root["upstream"]) || !c.parseRedaction(root["redaction"]) ||
 		!c.parseLimits(root["limits"]) || !c.parseAudit(root["audit"]) || !c.parseTools(root["tools"]) {
 		return nil, ErrConfig
 	}
+	if c.rulesFile != "" {
+		if err := c.loadCustomRules(baseDir); err != nil {
+			return nil, ErrCustomRules
+		}
+	}
 	return c, nil
+}
+
+func (c *Config) loadCustomRules(baseDir string) error {
+	path := c.rulesFile
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(baseDir, path)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return ErrCustomRules
+	}
+	data, readErr := io.ReadAll(io.LimitReader(file, maxRulesBytes+1))
+	closeErr := file.Close()
+	if readErr != nil || closeErr != nil || len(data) == 0 || len(data) > maxRulesBytes || !utf8.Valid(data) {
+		return ErrCustomRules
+	}
+	rules, err := blconfig.ParseTOML(data, "mcp-guard-custom-rules")
+	if err != nil || rules == nil || rules.PrefilterExpr != "" || rules.FilterExpr != "" ||
+		len(rules.Rules) == 0 || len(rules.Rules) > 64 {
+		return ErrCustomRules
+	}
+	seen := make(map[string]bool, len(rules.Rules))
+	for _, rule := range rules.Rules {
+		if !ruleID.MatchString(rule.ID) || rule.Regex == "" || len(rule.Regex) > 4096 ||
+			rule.ValueGroup != 0 || rule.Path != "" || len(rule.Tags) != 0 ||
+			rule.Specificity != 0 || rule.Confidence != "" || len(rule.Keywords) != 0 ||
+			len(rule.Components) != 0 || rule.SkipReport || rule.ValidateExpr != "" ||
+			rule.AnalyzeExpr != "" || rule.RevokeExpr != "" || rule.FilterExpr != "" ||
+			len(rule.Tests) != 0 || seen[rule.ID] {
+			return ErrCustomRules
+		}
+		if _, err := regexp.Compile(rule.Regex); err != nil {
+			return ErrCustomRules
+		}
+		seen[rule.ID] = true
+		c.customRules = append(c.customRules, CustomRule{ID: rule.ID, Pattern: rule.Regex})
+	}
+	return nil
 }
 
 func yamlValue(n *yaml.Node, depth int) (any, error) {
@@ -291,10 +385,6 @@ func (c *Config) parseRedaction(v any) bool {
 	if !ok {
 		return false
 	}
-	if _, present := m["rules_file"]; present {
-		// A second scan can miss a custom match after the first scan rewrites it.
-		return false
-	}
 	if x, present := m["replacement"]; present {
 		s, ok := x.(string)
 		if !ok || s == "" || len(s) > 256 {
@@ -312,6 +402,13 @@ func (c *Config) parseRedaction(v any) bool {
 				c.redaction.SensitiveFields = append(c.redaction.SensitiveFields, field)
 			}
 		}
+	}
+	if x, present := m["rules_file"]; present {
+		path, ok := x.(string)
+		if !ok || path == "" || len(path) > 4096 || strings.ContainsRune(path, 0) {
+			return false
+		}
+		c.rulesFile = path
 	}
 	return true
 }

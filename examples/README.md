@@ -1,15 +1,26 @@
 # Example policies and local fixtures
 
 These are synthetic starting points, not deployable defaults. Do not connect
-them to real infrastructure. Douve is not yet an assembled guard, does not
-sanitize responses, and has no `mcp-guard` executable. The future CLI is
-expected to accept an optional policy through `--config <path>`; it cannot yet
-enforce these files end to end.
+them to real infrastructure. The `mcp-guard` CLI currently assembles a stdio
+proxy, policy engine, bounded transport, and response sanitizer, but this
+development spike is not production-ready and is not an operating-system
+sandbox. Run `mcp-guard --check-config <path>` to validate a policy without
+starting an upstream process.
 
-Without a policy, the planned minimal mode does not apply business restrictions
-to discovered tools and is **not** a read-only mode. When a policy is loaded,
-an absent or empty tool allowlist authorizes no tools. Select and review a
-policy deliberately rather than relying on the absence of one.
+Without a policy, every discovered tool is eligible, so this is **not** a
+read-only mode and has no business allowlist. When a policy is loaded, an
+absent or empty tool allowlist authorizes no tools. Select and review a policy
+deliberately rather than relying on the absence of one.
+
+For a local synthetic process, use the test server only with synthetic inputs:
+
+```sh
+go build -trimpath -o ./mcp-server ./testdata/mcp-server
+go run ./cmd/mcp-guard -- ./mcp-server
+```
+
+The test server is deliberately unprotected; `mcp-guard` remains a spike and
+must not be treated as a production security boundary.
 
 | File | Intended access | Important boundary |
 | --- | --- | --- |
@@ -29,11 +40,12 @@ constrain its own execution and validate the revision it receives.
 The GitHub examples are checked against the pinned `github/github-mcp-server`
 v2.3.0 catalog snapshots in `internal/policy/testdata/github-actions-v2.3.0`.
 The tests exercise the policy engine against both input and output schemas; the
-engine supports a bounded subset of local references and `date-time`. Schema validation
-does not prove that a response belongs to a particular request, remove secrets,
-or make returned text and links safe. Configured sensitive fields do not yet
-sanitize responses; a guard must protect every supported representation or
-refuse it. Recheck tool contracts on any upstream upgrade. See
+engine supports a bounded subset of local references and `date-time`. Schema
+validation does not prove that a response belongs to a particular request.
+The proxy applies bounded sanitization to the supported result and catalog
+representations, but detection is best-effort and does not guarantee removal
+of every secret or make returned links safe. Recheck tool contracts on any
+upstream upgrade. See
 `internal/policy/README.md` for the supported schema subset.
 
 The other policy examples were based on the public Kubernetes MCP Server
@@ -45,8 +57,8 @@ discovery. These references are not supply-chain approval; review licenses,
 vulnerabilities, provenance and artifact digests before installation.
 
 `get_job_logs` is absent from both GitHub policies. The pinned server downloads
-the entire upstream log before keeping a bounded tail, so the future guard's
-response limit cannot bound that download. The test-only
+the entire upstream log before keeping a bounded tail, so the proxy's response
+limit cannot bound that upstream download. The test-only
 `testdata/github-job-logs-opt-in.yaml` illustrates explicit authorization, not
 a safe default. Enable it only with independently verified upstream transfer
 and memory limits, per-line limits, real deadlines and cancellation, and
@@ -54,7 +66,7 @@ network, identity and content controls. The future response limit and timeout
 cannot bound work already happening upstream. Raw artifact and log URLs are not
 safe paths to follow automatically.
 
-## Before any future activation
+## Before connecting to real systems
 
 - Replace all synthetic identifiers, verify policies against the actual upstream
   catalog, and test allowed and rejected cases in a non-production environment.

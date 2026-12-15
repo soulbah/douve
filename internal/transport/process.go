@@ -21,9 +21,10 @@ type Command struct {
 	Lifetime context.Context
 	Path     string
 	Args     []string
-	PassEnv  []string
-	Limits   Limits
-	Grace    time.Duration
+	// Env contains explicit NAME=value entries; other process variables are not inherited.
+	Env    []string
+	Limits Limits
+	Grace  time.Duration
 
 	mu   sync.Mutex
 	used bool
@@ -48,7 +49,7 @@ func (t *Command) Connect(ctx context.Context) (mcp.Connection, error) {
 			return nil, ErrInvalidConfig
 		}
 	}
-	env, path, err := childEnv(t.PassEnv)
+	env, path, err := childEnv(t.Env)
 	if err != nil {
 		return nil, err
 	}
@@ -101,27 +102,24 @@ func (t *Command) Connect(ctx context.Context) (mcp.Connection, error) {
 	return conn, nil
 }
 
-func childEnv(names []string) ([]string, string, error) {
+func childEnv(values []string) ([]string, string, error) {
 	path := "/usr/bin:/bin"
 	lang := "C"
 	seen := make(map[string]bool)
 	var extra []string
-	for _, name := range names {
-		if !validEnvName(name) || seen[name] {
+	for _, entry := range values {
+		name, value, ok := strings.Cut(entry, "=")
+		if !ok || !validEnvName(name) || seen[name] || strings.ContainsRune(value, 0) {
 			return nil, "", ErrInvalidConfig
 		}
 		seen[name] = true
-		value, ok := os.LookupEnv(name)
-		if !ok || strings.ContainsRune(value, 0) {
-			return nil, "", ErrInvalidConfig
-		}
 		switch name {
 		case "PATH":
 			path = value
 		case "LANG":
 			lang = value
 		default:
-			extra = append(extra, name+"="+value)
+			extra = append(extra, entry)
 		}
 	}
 	env := []string{"PATH=" + path, "LANG=" + lang}

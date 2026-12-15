@@ -427,6 +427,63 @@ func TestSanitizeCustomRulesAreAdditive(t *testing.T) {
 	}
 }
 
+func TestCustomRulesOverlappingDefaultMatches(t *testing.T) {
+	sanitizer := newTestSanitizer(t, Config{
+		AdditionalRules: []CustomRule{{ID: "synthetic-overlap", Pattern: `PRIVATE_MARKER: ghp_[A-Za-z0-9]{36}`}},
+	})
+	token := "ghp_" + "nJ7aQ3xF5rT9bK2yL4wZ8mP6cV1sD0hE9uR5"
+	result, err := sanitizer.SanitizeToolResult(context.Background(), testTextResult("Recorded PRIVATE_MARKER: "+token+" accepted"), nil)
+	if err != nil {
+		if !errors.Is(err, ErrRejected) {
+			t.Fatal("unexpected sanitizer error")
+		}
+		return
+	}
+	assertNoSecrets(t, result, token, "PRIVATE_MARKER")
+}
+
+func TestCustomRulesAcrossStructuredTextFields(t *testing.T) {
+	sanitizer := newTestSanitizer(t, Config{
+		AdditionalRules: []CustomRule{{ID: "synthetic-cross-fields", Pattern: `privateValueA","second":"privateValueB`}},
+	})
+	result, err := sanitizer.SanitizeToolResult(context.Background(), testTextResult(`{"first":"privateValueA","second":"privateValueB"}`), nil)
+	if errors.Is(err, ErrRejected) {
+		return
+	}
+	if err != nil {
+		t.Fatal("unexpected sanitizer error")
+	}
+	assertNoSecrets(t, result, "privateValueA", "privateValueB")
+}
+
+func TestCustomRulesOverlapContextualAssignments(t *testing.T) {
+	sanitizer := newTestSanitizer(t, Config{
+		AdditionalRules: []CustomRule{{ID: "synthetic-context", Pattern: `private_marker password=synthetic-secret`}},
+	})
+	result, err := sanitizer.SanitizeToolResult(context.Background(), testTextResult("Recorded private_marker password=synthetic-secret"), nil)
+	if errors.Is(err, ErrRejected) {
+		return
+	}
+	if err != nil {
+		t.Fatal("unexpected sanitizer error")
+	}
+	assertNoSecrets(t, result, "private_marker", "synthetic-secret")
+}
+
+func TestCustomRulesEscapedJSON(t *testing.T) {
+	sanitizer := newTestSanitizer(t, Config{
+		AdditionalRules: []CustomRule{{ID: "synthetic-escaped", Pattern: `private\\u002dmarker`}},
+	})
+	result, err := sanitizer.SanitizeToolResult(context.Background(), testTextResult(`{"value":"private\u002dmarker"}`), nil)
+	if errors.Is(err, ErrRejected) {
+		return
+	}
+	if err != nil {
+		t.Fatal("unexpected sanitizer error")
+	}
+	assertNoSecrets(t, result, "private-marker", `private\u002dmarker`)
+}
+
 func TestSanitizeToolResultRejectsDetectorFailuresWithoutLeaking(t *testing.T) {
 	sanitizer := newTestSanitizer(t, Config{})
 	sanitizer.defaultRedactor = failingRedactor{}
