@@ -9,7 +9,8 @@ import (
 	"math/big"
 	"strconv"
 	"strings"
-	"unicode/utf8"
+
+	"example.com/douve/internal/jsonutil"
 )
 
 var errInvalidJSON = errors.New("invalid or ambiguous JSON")
@@ -17,7 +18,7 @@ var errInvalidJSON = errors.New("invalid or ambiguous JSON")
 // decodeJSON rejects duplicate keys, invalid Unicode, excessive nesting and
 // numbers that would change value when decoded by the schema library.
 func decodeJSON(data []byte, maxBytes, maxDepth int) (any, error) {
-	if len(data) == 0 || len(data) > maxBytes || !utf8.Valid(data) || !validSurrogates(data) {
+	if len(data) == 0 || len(data) > maxBytes || !jsonutil.ValidUnicode(data) {
 		return nil, errInvalidJSON
 	}
 	d := json.NewDecoder(bytes.NewReader(data))
@@ -110,44 +111,4 @@ func jsonValue(d *json.Decoder, depth, maxDepth int) (any, error) {
 		return v, nil
 	}
 	return nil, errInvalidJSON
-}
-
-func validSurrogates(data []byte) bool {
-	inString := false
-	for i := 0; i < len(data); i++ {
-		switch data[i] {
-		case '"':
-			inString = !inString
-		case '\\':
-			if !inString || i+1 >= len(data) {
-				continue
-			}
-			i++
-			if data[i] != 'u' {
-				continue
-			}
-			if i+4 >= len(data) {
-				return false
-			}
-			n, err := strconv.ParseUint(string(data[i+1:i+5]), 16, 16)
-			if err != nil {
-				return false
-			}
-			i += 4
-			if n >= 0xDC00 && n <= 0xDFFF {
-				return false
-			}
-			if n >= 0xD800 && n <= 0xDBFF {
-				if i+6 >= len(data) || data[i+1] != '\\' || data[i+2] != 'u' {
-					return false
-				}
-				low, err := strconv.ParseUint(string(data[i+3:i+7]), 16, 16)
-				if err != nil || low < 0xDC00 || low > 0xDFFF {
-					return false
-				}
-				i += 6
-			}
-		}
-	}
-	return true
 }

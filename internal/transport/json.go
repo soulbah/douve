@@ -4,18 +4,18 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
-	"strconv"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+
+	"example.com/douve/internal/jsonutil"
 )
 
 // validateJSON bounds nesting before decoding an entire value and rejects keys
 // that encoding/json could interpret as the same struct field.
 func validateJSON(data []byte, maxDepth int) error {
-	if !utf8.Valid(data) || !validSurrogates(data) {
+	if !jsonutil.ValidUnicode(data) {
 		return ErrInvalidFrame
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
@@ -84,57 +84,6 @@ func foldKey(s string) string {
 		b.WriteRune(minimum)
 	}
 	return b.String()
-}
-
-func hex4(data []byte) (uint64, bool) {
-	if len(data) < 4 {
-		return 0, false
-	}
-	n, err := strconv.ParseUint(string(data[:4]), 16, 16)
-	return n, err == nil
-}
-
-func validSurrogates(data []byte) bool {
-	inString := false
-	for i := 0; i < len(data); i++ {
-		if !inString {
-			if data[i] == '"' {
-				inString = true
-			}
-			continue
-		}
-		switch data[i] {
-		case '"':
-			inString = false
-		case '\\':
-			i++
-			if i >= len(data) {
-				return false
-			}
-			if data[i] != 'u' {
-				continue
-			}
-			value, ok := hex4(data[i+1:])
-			if !ok {
-				return false
-			}
-			i += 4
-			if value >= 0xDC00 && value <= 0xDFFF {
-				return false
-			}
-			if value >= 0xD800 && value <= 0xDBFF {
-				if i+6 >= len(data) || data[i+1] != '\\' || data[i+2] != 'u' {
-					return false
-				}
-				low, ok := hex4(data[i+3:])
-				if !ok || low < 0xDC00 || low > 0xDFFF {
-					return false
-				}
-				i += 6
-			}
-		}
-	}
-	return true
 }
 
 func decodeFrame(data []byte, maxDepth int) (jsonrpc.Message, error) {
