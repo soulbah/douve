@@ -436,6 +436,19 @@ func startProxy(t *testing.T, config *policy.Config, hostEnv []string) (*mcp.Cli
 	if err != nil {
 		t.Fatal(err)
 	}
+	return startProxyWithOptions(t, Options{
+		Config:  config,
+		Command: []string{executable, "-test.run=^TestProxyChild$", "--", "proxy-child"},
+		HostEnv: hostEnv,
+	})
+}
+
+func startProxyWithOptions(t *testing.T, options Options) (*mcp.ClientSession, *lockedBuffer, func()) {
+	return startProxyWithExpectedError(t, options, nil)
+}
+
+func startProxyWithExpectedError(t *testing.T, options Options, expected error) (*mcp.ClientSession, *lockedBuffer, func()) {
+	t.Helper()
 	proxyInput, clientOutput, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -447,16 +460,12 @@ func startProxy(t *testing.T, config *policy.Config, hostEnv []string) (*mcp.Cli
 	ctx, cancel := context.WithCancel(context.Background())
 	stderr := &lockedBuffer{}
 	done := make(chan error, 1)
+	options.Stdin = proxyInput
+	options.Stdout = proxyOutput
+	options.Stderr = stderr
+	options.Version = "test"
 	go func() {
-		done <- Run(ctx, Options{
-			Config:  config,
-			Command: []string{executable, "-test.run=^TestProxyChild$", "--", "proxy-child"},
-			HostEnv: hostEnv,
-			Stdin:   proxyInput,
-			Stdout:  proxyOutput,
-			Stderr:  stderr,
-			Version: "test",
-		})
+		done <- Run(ctx, options)
 	}()
 
 	connectCtx, connectCancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -492,7 +501,7 @@ func startProxy(t *testing.T, config *policy.Config, hostEnv []string) (*mcp.Cli
 		_ = clientOutput.Close()
 		select {
 		case runErr := <-done:
-			if runErr != nil {
+			if !errors.Is(runErr, expected) {
 				t.Errorf("proxy returned an error on client shutdown: %v", runErr)
 			}
 		case <-time.After(10 * time.Second):

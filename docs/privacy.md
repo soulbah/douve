@@ -36,6 +36,9 @@ environment value containing its encoded or raw form is also rejected. Missing,
 duplicate, malformed or wrong-length keys, or a replacement containing the key,
 reject configuration before
 upstream launch; `douve check examples/privacy.yaml` requires the same key.
+It cannot be selected for HTTP authentication, and a Bearer value containing
+its encoded or raw form is rejected before connecting, even without a privacy
+policy.
 
 Tokens are `pseudonym:` followed by the lowercase hexadecimal HMAC-SHA-256 of
 the exact UTF-8 value with a fixed Douve domain prefix. The same value and key

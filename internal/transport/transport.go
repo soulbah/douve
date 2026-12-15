@@ -1,4 +1,4 @@
-// Package transport provides bounded MCP stdio transports, not a guard or proxy.
+// Package transport provides bounded MCP transports, not a guard or proxy.
 package transport
 
 import (

@@ -160,8 +160,14 @@ func startPrivacyCLI(t *testing.T, binary, policyPath string, env []string) (*mc
 	if err != nil {
 		t.Fatal(err)
 	}
+	return startPrivacyCLIWithArgs(t, binary, env,
+		"--config", policyPath, "--", executable, "-test.run=^TestPrivacyUpstream$", "--", "privacy-child")
+}
+
+func startPrivacyCLIWithArgs(t *testing.T, binary string, env []string, args ...string) (*mcp.ClientSession, *lockedBuffer, func()) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	cmd := exec.CommandContext(ctx, binary, "--config", policyPath, "--", executable, "-test.run=^TestPrivacyUpstream$", "--", "privacy-child")
+	cmd := exec.CommandContext(ctx, binary, args...)
 	cmd.Env = env
 	stderr := &lockedBuffer{}
 	cmd.Stderr = stderr

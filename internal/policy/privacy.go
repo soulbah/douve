@@ -11,6 +11,31 @@ const pseudonymKeyEnv = "DOUVE_PSEUDONYM_KEY"
 
 var privacyField = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,127}$`)
 
+// PseudonymKeyConflicts prevents the dedicated host key or its copies from
+// being used as another host-provided credential, even without a privacy policy.
+func PseudonymKeyConflicts(name, credential string, host []string) bool {
+	if name == pseudonymKeyEnv {
+		return true
+	}
+	if credential == "" {
+		return false
+	}
+	for _, entry := range host {
+		key, value, ok := strings.Cut(entry, "=")
+		if !ok || key != pseudonymKeyEnv || value == "" {
+			continue
+		}
+		if strings.Contains(credential, value) {
+			return true
+		}
+		if raw, err := base64.StdEncoding.Strict().DecodeString(value); err == nil && len(raw) == 32 &&
+			strings.Contains(credential, string(raw)) {
+			return true
+		}
+	}
+	return false
+}
+
 // Privacy describes optional, exact-name protections for every tool result.
 type Privacy struct {
 	AllowFields     []string
