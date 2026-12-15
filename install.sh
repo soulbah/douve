@@ -20,7 +20,10 @@ case "$(uname -s)/$(uname -m)" in
 esac
 repo=soulbah/douve
 if [ -z "$version" ]; then
-  version=$(gh release view --repo "$repo" --json tagName --jq .tagName)
+  if ! version=$(gh release view --repo "$repo" --json tagName --jq .tagName 2>/dev/null); then
+    echo "Unable to determine the latest release" >&2
+    exit 1
+  fi
 fi
 python3 - "$version" <<'PY'
 import datetime
@@ -37,7 +40,10 @@ PY
 name="douve_${version#v}_${target}.tar.gz"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/douve-install.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
-gh release download "$version" --repo "$repo" --dir "$tmp" --pattern "$name" --pattern SHA256SUMS
+if ! gh release download "$version" --repo "$repo" --dir "$tmp" --pattern "$name" --pattern SHA256SUMS 2>/dev/null; then
+  echo "Unable to download the release assets" >&2
+  exit 1
+fi
 python3 - "$tmp" "$name" "$prefix" <<'PY'
 import hashlib
 import gzip
@@ -103,5 +109,5 @@ for source, dest, mode in ((archive, share_dir / name, 0o644), (binary, bin_dir 
     finally:
         if os.path.exists(temp):
             os.unlink(temp)
-print(f"Installed {name} in {bin_dir}")
+print("Douve installed successfully")
 PY
