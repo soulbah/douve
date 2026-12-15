@@ -2,6 +2,7 @@ package sanitize
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"math"
@@ -334,6 +335,33 @@ func TestSanitizeToolResultRedactsEscapedCopies(t *testing.T) {
 	assertNoSecrets(t, result, rawSecret, decodedSecret)
 }
 
+func TestSanitizeContextualMultilineAndEncodedValues(t *testing.T) {
+	sanitizer := newTestSanitizer(t, Config{})
+	secret := "synthetic-multiline-first\nsynthetic-multiline-second\n"
+	multiline := "status: failed\npassword: |\n  synthetic-multiline-first\n  synthetic-multiline-second\n"
+	result, err := sanitizer.SanitizeToolResult(context.Background(), testTextResult(multiline), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertNoSecrets(t, result, "synthetic-multiline-first", "synthetic-multiline-second")
+	if !strings.Contains(resultText(t, result), "status: failed") {
+		t.Fatal("multiline masking lost the diagnostic")
+	}
+
+	encoded := base64.StdEncoding.EncodeToString([]byte(secret))
+	result, err = sanitizer.SanitizeToolResult(context.Background(), &mcp.CallToolResult{
+		Content:           []mcp.Content{&mcp.TextContent{Text: "encoded copy: " + encoded}},
+		StructuredContent: map[string]any{"password": encoded, "status": "failed"},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertNoSecrets(t, result, encoded)
+	if result.StructuredContent.(map[string]any)["password"] != defaultReplacement {
+		t.Fatal("encoded value under a sensitive field was not masked")
+	}
+}
+
 func TestSanitizeToolResultRejectsUnsupportedAndAmbiguousInput(t *testing.T) {
 	sanitizer := newTestSanitizer(t, Config{})
 	tests := []struct {
@@ -343,6 +371,10 @@ func TestSanitizeToolResultRejectsUnsupportedAndAmbiguousInput(t *testing.T) {
 		{
 			name:   "opaque content",
 			result: &mcp.CallToolResult{Content: []mcp.Content{&mcp.ImageContent{Data: []byte("synthetic image"), MIMEType: "image/png"}}},
+		},
+		{
+			name:   "non-object structured content",
+			result: &mcp.CallToolResult{StructuredContent: []any{"synthetic-value"}},
 		},
 		{
 			name:   "input request",

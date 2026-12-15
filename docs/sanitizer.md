@@ -6,7 +6,7 @@ The sanitizer is not a proxy, authorization policy, schema implementation, or pr
 
 ## API contract
 
-- `SanitizeToolResult` accepts an already-decoded `*mcp.CallToolResult`. It supports `*mcp.TextContent` and JSON-compatible `StructuredContent`; any other content type, input request, or request state rejects the complete result.
+- `SanitizeToolResult` accepts an already-decoded `*mcp.CallToolResult`. It supports `*mcp.TextContent` and JSON-object `StructuredContent`; any other content type, non-object structured content, input request, or request state rejects the complete result.
 - Text is treated as plain text, strict JSON, or strict YAML. Duplicate object keys, malformed documents, YAML aliases, multiple YAML documents, unsupported values, and excessive nesting are rejected. Plain-text assignment patterns are also inspected.
 - Sensitive values are collected across the result before transformation. This catches copies between `content`, `structuredContent`, and inspected metadata. Sensitive values in Kubernetes `Secret.data`/`stringData` and sensitive environment-variable `value` fields are replaced. `oldValue`/`newValue` diffs require a non-empty field context; sensitive diffs redact both values while retaining the context path.
 - Built-in sensitive field and URL names cannot be disabled. `SensitiveFields`, `SensitiveURLFields`, and Betterleaks `AdditionalRules` only add coverage. Additional rules are scanned on the original text so a default or contextual replacement cannot hide an overlapping custom match. Ambiguous structured matches or overlapping contextual transformations reject the response instead of returning partially masked data.
@@ -37,3 +37,9 @@ The configured replacement must not contain any collected secret. Secrets shorte
 Apply the sanitizer to every successful and tool-error result before it crosses the trust boundary. Convert every `ErrRejected` into a fixed generic failure; do not log or relay upstream bodies, metadata, stderr, parser output, scanner errors, or schema diagnostics. Keep transport framing, policy authorization, schema selection, and downstream validation in their respective layers.
 
 Optional projections, targeted masking and pseudonymization are described in [privacy.md](privacy.md). They do not claim complete personal-data or secret detection. Built-in and custom scanners are best-effort; contextual rules cover only the documented shapes. This development spike is not production-ready and must be integrated and verified with synthetic fixtures before any non-test use.
+
+The synthetic regression corpus includes a YAML block scalar in a sensitive
+field, a base64-encoded value in a sensitive field and its text copy, and a
+recognized token alongside an ignore directive. The encoded-value test relies
+on the field context; it does not claim that arbitrary base64 strings or every
+multiline secret are detected.

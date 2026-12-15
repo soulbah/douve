@@ -43,6 +43,17 @@ passed directly without a shell. Only selected host environment variables are
 passed to the child. Upstream stderr is discarded and diagnostics do not
 include local paths or raw upstream errors.
 
+Tool-error results pass through the same bounded sanitizer as successful
+results, preserving useful diagnostics only when the complete result can be
+processed safely. Unsupported content or a sanitization failure yields a
+generic error. Detection remains best-effort, including for error messages.
+When enabled, audit output records fixed decision codes and per-session
+counts, never arguments or result content. The final `stopped` event contains
+counts of allowed and denied decisions, filtered responses, failures and call
+timeouts. A filtered response is not a claim that a secret was detected;
+counts may include multiple decisions or failures for one call. The final
+snapshot is best-effort during concurrent shutdown.
+
 Without `--config`, every discovered tool is eligible, so this mode is not
 read-only and has no business allowlist. With an explicit policy, `tools.allow`
 is an allowlist; an absent or empty list denies every tool. Catalogs and

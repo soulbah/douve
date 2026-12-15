@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -23,6 +24,7 @@ func TestQualificationUpstream(t *testing.T) {
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
 	})
 	var calls atomic.Int32
+	var cancellations atomic.Int32
 	for _, name := range []string{"actions_run_trigger", "get_job_logs"} {
 		data, err := os.ReadFile(filepath.Join("..", "policy", "testdata", "github-actions-v2.3.0", nameForSnapshot(name)))
 		if err != nil {
@@ -51,12 +53,97 @@ func TestQualificationUpstream(t *testing.T) {
 		})
 	}
 	server.AddTool(&mcp.Tool{Name: "counter", InputSchema: map[string]any{"type": "object"}}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		return &mcp.CallToolResult{StructuredContent: map[string]any{"calls": calls.Load()}}, nil
+		return &mcp.CallToolResult{StructuredContent: map[string]any{"calls": calls.Load(), "cancelled": cancellations.Load()}}, nil
+	})
+	server.AddTool(&mcp.Tool{Name: "wait", InputSchema: map[string]any{"type": "object"}}, func(ctx context.Context, _ *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		<-ctx.Done()
+		cancellations.Add(1)
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "synthetic-late-private"}}}, nil
+	})
+	server.AddTool(&mcp.Tool{Name: "binary", InputSchema: map[string]any{"type": "object"}}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.ImageContent{Data: []byte("synthetic-private-binary"), MIMEType: "image/png"}}}, nil
+	})
+	server.AddTool(&mcp.Tool{Name: "large", InputSchema: map[string]any{"type": "object"}}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: strings.Repeat("x", 2<<20)}}}, nil
+	})
+	server.AddTool(&mcp.Tool{Name: "crash", InputSchema: map[string]any{"type": "object"}}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		os.Exit(42)
+		return nil, nil
 	})
 	if server.Run(context.Background(), &mcp.StdioTransport{}) != nil {
 		os.Exit(2)
 	}
 	os.Exit(0)
+}
+
+func TestQualificationStdioCancellationAndOpaqueContent(t *testing.T) {
+	session, stderr, closeProxy := startQualificationLifecycle(t, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "wait", Arguments: map[string]any{}})
+	cancel()
+	if err == nil || result != nil {
+		t.Fatal("cancelled call returned an upstream result")
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		count := callProxyTool(t, session, "counter", map[string]any{})
+		if structuredString(t, count, "cancelled") == "1" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("cancellation did not reach synthetic upstream")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	result = callProxyTool(t, session, "binary", map[string]any{})
+	body := encodedResult(t, result)
+	closeProxy()
+	if !result.IsError || strings.Contains(body, "synthetic-private-binary") ||
+		strings.Contains(body, "synthetic-late-private") || strings.Contains(stderr.String(), "synthetic-late-private") {
+		t.Fatal("opaque or late upstream data escaped")
+	}
+}
+
+func TestQualificationStdioOversizedAndCrash(t *testing.T) {
+	for _, tool := range []string{"large", "crash"} {
+		t.Run(tool, func(t *testing.T) {
+			session, stderr, closeProxy := startQualificationLifecycle(t, ErrUpstream)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: map[string]any{}})
+			cancel()
+			closed := make(chan struct{})
+			go func() { _ = session.Wait(); close(closed) }()
+			select {
+			case <-closed:
+			case <-time.After(5 * time.Second):
+				t.Fatal("proxy did not close after upstream failure")
+			}
+			closeProxy()
+			if err == nil && (result == nil || !result.IsError) {
+				t.Fatal("upstream failure did not fail closed")
+			}
+			if result != nil && strings.Contains(encodedResult(t, result), strings.Repeat("x", 1024)) ||
+				strings.Contains(stderr.String(), strings.Repeat("x", 1024)) {
+				t.Fatal("upstream failure exposed raw output")
+			}
+		})
+	}
+}
+
+func startQualificationLifecycle(t *testing.T, expected error) (*mcp.ClientSession, *lockedBuffer, func()) {
+	t.Helper()
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, err := policy.Load(strings.NewReader("version: 1\ntools: {allow: [wait, binary, large, crash, counter]}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return startProxyWithExpectedError(t, Options{
+		Config: config, Command: []string{executable, "-test.run=^TestQualificationUpstream$", "--", "qualification-child"},
+		HostEnv: []string{"PATH=/usr/bin:/bin"},
+	}, expected)
 }
 
 func nameForSnapshot(name string) string {
