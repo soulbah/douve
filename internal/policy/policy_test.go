@@ -300,7 +300,7 @@ func TestUpstreamSchemaIsAlwaysEnforced(t *testing.T) {
 func TestSchemaCompilationAndOutput(t *testing.T) {
 	for _, schema := range []string{
 		`{"type":"object","$ref":"https://example.invalid/schema"}`,
-		`{"type":"object","$ref":"#/$defs/x","$defs":{"x":{"type":"object"}}}`,
+		`{"type":"object","$ref":"#/$defs/missing","$defs":{"x":{"type":"object"}}}`,
 		`{"type":"object","format":"unknown"}`,
 		`{"type":"object","unknownSecurityKeyword":true}`,
 		`{"type":"object","properties":{"x":{"type":"string","type":"integer"}}}`,

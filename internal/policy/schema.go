@@ -15,6 +15,9 @@ var errInvalidSchema = errors.New("invalid or unsupported schema")
 
 type compiledSchema struct {
 	resolved *jsonschema.Resolved
+	upstream *jsonschema.Schema
+	formats  int
+	work     int
 }
 
 func compileSchemaValue(value any) (*compiledSchema, error) {
@@ -33,16 +36,34 @@ func compileSchemaValue(value any) (*compiledSchema, error) {
 	return &compiledSchema{resolved: resolved}, nil
 }
 
-func compileUpstream(data []byte) (*compiledSchema, error) {
+func compileUpstream(data []byte, output bool) (*compiledSchema, error) {
 	value, err := decodeJSON(data, maxSchemaBytes, maxConfigDepth)
 	if err != nil || !validUpstream(value, 0) {
 		return nil, errInvalidSchema
 	}
 	root, ok := value.(map[string]any)
-	if !ok || root["type"] != "object" {
+	if !ok {
 		return nil, errInvalidSchema
 	}
-	return compileSchemaValue(value)
+	if root["type"] != "object" {
+		branches, isUnion := root["oneOf"].([]any)
+		if !output || root["type"] != nil || !isUnion || len(branches) == 0 {
+			return nil, errInvalidSchema
+		}
+	}
+	var schema jsonschema.Schema
+	if err := json.Unmarshal(data, &schema); err != nil {
+		return nil, errInvalidSchema
+	}
+	formats, work, ok := prepareUpstream(&schema)
+	if !ok {
+		return nil, errInvalidSchema
+	}
+	resolved, err := schema.Resolve(nil)
+	if err != nil {
+		return nil, errInvalidSchema
+	}
+	return &compiledSchema{resolved: resolved, upstream: &schema, formats: formats, work: work}, nil
 }
 
 func validConstraint(value any, depth int, root bool) bool {
@@ -143,8 +164,7 @@ func validConstraint(value any, depth int, root bool) bool {
 	return true
 }
 
-// validUpstream rejects unsupported vocabulary rather than silently ignoring
-// it. References are deliberately unsupported, including local references.
+// validUpstream rejects unsupported vocabulary rather than silently ignoring it.
 func validUpstream(value any, depth int) bool {
 	if depth > maxConfigDepth {
 		return false
@@ -158,6 +178,15 @@ func validUpstream(value any, depth int) bool {
 	}
 	for k, v := range m {
 		switch k {
+		case "$ref":
+			ref, ok := v.(string)
+			if !ok || !localDefinitionRef.MatchString(ref) {
+				return false
+			}
+		case "format":
+			if v != "date-time" {
+				return false
+			}
 		case "type":
 			validType := func(s string) bool {
 				return slices.Contains([]string{"object", "array", "string", "number", "integer", "boolean", "null"}, s)
