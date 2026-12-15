@@ -66,14 +66,49 @@ documented closed subset: `type`, `properties`, `required`,
 the string, without multiline anchors. Nested objects must also be closed;
 arrays require an item schema.
 
-Upstream schemas are compiled with the pinned JSON Schema library. Root
-schemas must describe objects. Unknown or ignored keywords, including
-`format`, `multipleOf`, and all references, including local references, are
-rejected rather than silently weakened. No schema is fetched externally.
-This intentionally restricts compatibility; an unsupported tool must not be
-exposed. The SDK's `format` keyword is not validated by the pinned library,
-and its floating-point `multipleOf` validation is unsuitable as an
-authorization boundary. Regular expressions use Go syntax, not ECMA-262.
+Upstream schemas are compiled with the pinned JSON Schema library. Input
+schemas must have root `type: object`; output schemas may instead use a
+root `oneOf`, but structured outputs must still be JSON objects. Local
+references to top-level `#/$defs/name` or `#/definitions/name` are supported
+for names made of ASCII letters, digits, `_`, `-`, and `.`. Other pointers,
+anchors, URI escapes, external references, missing definitions, cycles,
+graphs over 2048 schema nodes, reference/application paths over 64 nodes,
+and expanded graphs over 4096 nodes are rejected. No schema is fetched from
+the network or files. For schemas using references or formats, an estimate
+based on expanded schema nodes, enums, required fields and patterns multiplied
+by the JSON message size is limited to 512 MiB; format-bearing schemas use
+three times that estimate. When invalid timestamp values require
+instance-specific assertions, the estimate is additionally multiplied by
+their distinct count. Excess work is rejected; this estimate is not a
+wall-clock deadline or a replacement for the caller's resource controls.
+
+The only supported `format` is `date-time`, asserted as RFC 3339 even though
+the pinned library ignores `format`. Calendar dates, timezone offsets,
+fractions, lowercase `t`/`z`, and known leap seconds are checked. The
+included [IANA leap-second table](https://data.iana.org/time-zones/data/leap-seconds.list)
+ends on 2016-12-31; unknown future leap seconds are rejected until the table
+is updated. Validation also fails closed
+if an instance contains more than 64 distinct syntactically plausible but
+invalid timestamps, over 4096 bytes of such timestamps, or their combined
+size multiplied by the number of format assertions exceeds 1 MiB. This
+conservative bound includes property names and unrelated strings.
+
+Unknown or ignored keywords, other formats and `multipleOf` are rejected
+rather than silently weakened. The library's floating-point `multipleOf`
+validation is unsuitable as an authorization boundary. Regular expressions
+use Go syntax, not ECMA-262.
+
+The offline catalog fixtures under `testdata/github-actions-v2.3.0` are the
+[public GitHub MCP Server v2.3.0 snapshots](https://github.com/github/github-mcp-server/tree/c6b62954c062b3ad779f4e208716e09cb4a723e0/pkg/github/__toolsnaps__)
+at commit `c6b62954c062b3ad779f4e208716e09cb4a723e0`, including their
+original license.
+They cover `actions_list`, `actions_get`, `actions_run_trigger`, and the
+Actions variant of `get_job_logs`; all calls and results in the tests are
+synthetic. The older `get_job_logs` snapshot has no output schema. These
+schemas alone do not authorize a method, ensure `return_content`, remove
+download URLs, correlate a response with its call, or sanitize any channel.
+Callers must apply the appropriate closed policy, transformations and
+post-transformation validation before forwarding.
 
 JSON input, output and raw schemas reject duplicate keys, invalid UTF-8 or
 surrogate pairs, trailing documents, excessive depth, and numbers that cannot

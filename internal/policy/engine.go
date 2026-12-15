@@ -91,13 +91,13 @@ func New(config *Config, catalog []Tool) (*Engine, error) {
 		if config != nil && !config.allow[tool.Name] {
 			continue
 		}
-		input, err := compileUpstream(tool.InputSchema)
+		input, err := compileUpstream(tool.InputSchema, false)
 		if err != nil {
 			return nil, ErrCatalog
 		}
 		var output *compiledSchema
 		if len(tool.OutputSchema) != 0 {
-			output, err = compileUpstream(tool.OutputSchema)
+			output, err = compileUpstream(tool.OutputSchema, true)
 			if err != nil {
 				return nil, ErrCatalog
 			}
@@ -170,7 +170,7 @@ func (e *Engine) ValidateCall(name string, raw []byte) error {
 		return ErrInvalidInput
 	}
 	schemas := e.tools[name]
-	if schemas.input.resolved.Validate(value) != nil ||
+	if !schemas.input.validate(value, len(raw)) ||
 		schemas.constraint != nil && schemas.constraint.resolved.Validate(value) != nil {
 		return ErrInvalidInput
 	}
@@ -190,7 +190,7 @@ func (e *Engine) ValidateOutput(name string, raw []byte) error {
 	if _, ok := value.(map[string]any); !ok {
 		return ErrInvalidOutput
 	}
-	if schema := e.tools[name].output; schema != nil && schema.resolved.Validate(value) != nil {
+	if schema := e.tools[name].output; schema != nil && !schema.validate(value, len(raw)) {
 		return ErrInvalidOutput
 	}
 	return nil
