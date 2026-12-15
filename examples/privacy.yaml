@@ -1,0 +1,7 @@
+version: 1
+tools:
+  allow: [synthetic_customer_lookup]
+privacy:
+  allow_fields: [customer, customer_id, email, status]
+  mask_fields: [email]
+  pseudonym_fields: [customer_id]

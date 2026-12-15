@@ -81,6 +81,11 @@ type Config struct {
 	SensitiveFields    []string
 	SensitiveURLFields []string
 	AdditionalRules    []CustomRule
+	ProjectFields      bool
+	AllowedFields      []string
+	MaskFields         []string
+	PseudonymFields    []string
+	PseudonymKey       []byte
 }
 
 // CustomRule adds one Betterleaks expression without replacing or composing
@@ -112,6 +117,7 @@ type Sanitizer struct {
 	defaultRedactor    stringRedactor
 	additionalRedactor stringRedactor
 	additionalScanner  *scan.Scanner
+	privacy            privacyRules
 	calls              chan struct{}
 }
 
@@ -154,6 +160,10 @@ func New(cfg Config) (*Sanitizer, error) {
 	sensitiveURLFields, err := buildFieldSet(builtInSensitiveURLFields, cfg.SensitiveURLFields)
 	if err != nil {
 		return nil, fmt.Errorf("%w: sensitive URL field names", ErrConfig)
+	}
+	privacy, err := newPrivacyRules(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("%w: privacy settings", ErrConfig)
 	}
 
 	if len(cfg.AdditionalRules) > maxCustomRules {
@@ -217,6 +227,7 @@ func New(cfg Config) (*Sanitizer, error) {
 		defaultRedactor:    defaultScanner,
 		additionalRedactor: additionalScanner,
 		additionalScanner:  customScanner,
+		privacy:            privacy,
 		calls:              make(chan struct{}, cfg.MaxConcurrentCalls),
 	}, nil
 }
@@ -236,12 +247,16 @@ func (s *Sanitizer) SanitizeToolResult(ctx context.Context, input *mcp.CallToolR
 
 	budget := newBudget(s.maxResponseBytes, s.maxDepth)
 	secrets := newSecretSet(s.maxSpanMatches)
+	business := newBusinessValues(s.maxSpanMatches)
 	if len(input.Meta) != 0 {
 		meta, err := cloneJSON(map[string]any(input.Meta), 1, budget)
 		if err != nil {
 			return nil, ErrRejected
 		}
 		if err := s.collectSecrets(meta, false, 1, secrets); err != nil {
+			return nil, ErrRejected
+		}
+		if err := s.collectBusiness(meta, false, 1, secrets, business); err != nil {
 			return nil, ErrRejected
 		}
 	}
@@ -275,12 +290,18 @@ func (s *Sanitizer) SanitizeToolResult(ctx context.Context, input *mcp.CallToolR
 			if err := s.collectSecrets(meta, false, 1, secrets); err != nil {
 				return nil, ErrRejected
 			}
+			if err := s.collectBusiness(meta, false, 1, secrets, business); err != nil {
+				return nil, ErrRejected
+			}
 		}
 		if text.Annotations != nil {
 			if err := budget.addString(text.Annotations.LastModified); err != nil {
 				return nil, ErrRejected
 			}
 			if err := s.collectStringSecrets(text.Annotations.LastModified, secrets); err != nil {
+				return nil, ErrRejected
+			}
+			if err := s.collectBusinessText(text.Annotations.LastModified, secrets, business); err != nil {
 				return nil, ErrRejected
 			}
 			if len(text.Annotations.Audience) > budget.maxNodes {
@@ -292,6 +313,9 @@ func (s *Sanitizer) SanitizeToolResult(ctx context.Context, input *mcp.CallToolR
 					return nil, ErrRejected
 				}
 				if err := s.collectStringSecrets(value, secrets); err != nil {
+					return nil, ErrRejected
+				}
+				if err := s.collectBusinessText(value, secrets, business); err != nil {
 					return nil, ErrRejected
 				}
 			}
@@ -315,6 +339,9 @@ func (s *Sanitizer) SanitizeToolResult(ctx context.Context, input *mcp.CallToolR
 		if err := s.collectSecrets(structured, false, 1, secrets); err != nil {
 			return nil, ErrRejected
 		}
+		if err := s.collectBusiness(structured, true, 1, secrets, business); err != nil {
+			return nil, ErrRejected
+		}
 	}
 	for _, payload := range prepared {
 		for _, secret := range payload.customSecrets {
@@ -324,6 +351,16 @@ func (s *Sanitizer) SanitizeToolResult(ctx context.Context, input *mcp.CallToolR
 			if err := s.collectSecrets(payload.value, false, 1, secrets); err != nil {
 				return nil, ErrRejected
 			}
+			if err := s.collectBusiness(payload.value, true, 1, secrets, business); err != nil {
+				return nil, ErrRejected
+			}
+		} else {
+			if s.privacy.project {
+				return nil, ErrRejected
+			}
+			if err := s.collectBusinessText(payload.raw, secrets, business); err != nil {
+				return nil, ErrRejected
+			}
 		}
 		if err := s.collectStringSecrets(payload.raw, secrets); err != nil {
 			return nil, ErrRejected
@@ -331,6 +368,11 @@ func (s *Sanitizer) SanitizeToolResult(ctx context.Context, input *mcp.CallToolR
 	}
 	if err := secrets.prepare(s.replacement); err != nil {
 		return nil, ErrRejected
+	}
+	if len(business.values) != 0 {
+		if err := s.prepareBusiness(business, secrets); err != nil {
+			return nil, ErrRejected
+		}
 	}
 
 	safe := &mcp.CallToolResult{IsError: input.IsError}
@@ -535,11 +577,14 @@ func (s *Sanitizer) transformValue(value any, sensitive bool, depth int, secrets
 		}
 		result := make(map[string]any, len(current))
 		for key, child := range current {
+			if s.privacy.project && !s.privacy.allowed[key] {
+				continue
+			}
 			safeKey, err := s.sanitizeString(key, secrets)
 			if err != nil || safeKey != key || secrets.containsIn(key) {
 				return nil, ErrRejected
 			}
-			childSensitive := sensitive || s.isSensitiveField(key) || s.isSensitiveURLField(key)
+			childSensitive := sensitive || s.isSensitiveField(key) || s.isSensitiveURLField(key) || s.privacy.mask[key]
 			if diffValuesSensitive && (key == "oldValue" || key == "newValue") {
 				childSensitive = true
 			}
@@ -565,6 +610,12 @@ func (s *Sanitizer) transformValue(value any, sensitive bool, depth int, secrets
 		}
 		if _, found := secrets.seen[scalarSecret(value)]; found {
 			return s.replacement, nil
+		}
+		if secrets.business != nil {
+			original := scalarSecret(value)
+			if _, found := secrets.business.values[original]; found {
+				return s.sanitizeString(original, secrets)
+			}
 		}
 		return value, nil
 	}
@@ -592,7 +643,14 @@ func (s *Sanitizer) sanitizeString(input string, secrets *secretSet) (string, er
 	if err != nil {
 		return "", err
 	}
-	return s.redactString(output)
+	output, err = s.redactString(output)
+	if err != nil {
+		return "", err
+	}
+	if secrets.business != nil {
+		return secrets.business.replace(output, s.maxResponseBytes)
+	}
+	return output, nil
 }
 
 func (s *Sanitizer) isSensitiveField(name string) bool {

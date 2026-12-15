@@ -348,7 +348,7 @@ func (s *Sanitizer) collectSchemaSecrets(value any, parentKey, propertyName stri
 				}
 				continue
 			}
-			if (s.isSensitiveField(propertyName) || s.isSensitiveURLField(propertyName)) &&
+			if (s.isSensitiveField(propertyName) || s.isSensitiveURLField(propertyName) || s.privacyProtectsSchemaProperty(propertyName)) &&
 				(schemaValueKeyword(key) || key == "$ref" || key == "$dynamicRef") && child != nil {
 				return ErrRejected
 			}
@@ -413,7 +413,7 @@ func (s *Sanitizer) sanitizeSchemaValue(value any, parentKey, propertyName strin
 				result[key] = safeProperties
 				continue
 			}
-			if (s.isSensitiveField(propertyName) || s.isSensitiveURLField(propertyName)) &&
+			if (s.isSensitiveField(propertyName) || s.isSensitiveURLField(propertyName) || s.privacyProtectsSchemaProperty(propertyName)) &&
 				(schemaValueKeyword(key) || key == "$ref" || key == "$dynamicRef") && child != nil {
 				return nil, ErrRejected
 			}

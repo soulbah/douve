@@ -4,6 +4,7 @@ package policy
 
 import (
 	"bytes"
+	"encoding/base64"
 	"errors"
 	"io"
 	"os"
@@ -66,6 +67,7 @@ type Config struct {
 	constraints map[string]*compiledSchema
 	passEnv     []string
 	redaction   Redaction
+	privacy     Privacy
 	customRules []CustomRule
 	rulesFile   string
 	limits      Limits
@@ -144,15 +146,32 @@ func (c *Config) Environment(host []string) ([]string, error) {
 			allowed[name] = true
 		}
 	}
+	var pseudonymKey string
+	var rawPseudonymKey string
+	if c != nil && len(c.privacy.PseudonymFields) != 0 {
+		for _, entry := range host {
+			name, value, ok := strings.Cut(entry, "=")
+			if ok && name == pseudonymKeyEnv {
+				pseudonymKey = value
+			}
+		}
+		if key, err := base64.StdEncoding.Strict().DecodeString(pseudonymKey); err == nil && len(key) == 32 {
+			rawPseudonymKey = string(key)
+		}
+	}
 	seen := map[string]bool{}
 	var result []string
 	for _, entry := range host {
-		name, _, ok := strings.Cut(entry, "=")
+		name, value, ok := strings.Cut(entry, "=")
 		if !ok || !envName.MatchString(name) || seen[name] {
 			return nil, ErrConfig
 		}
 		seen[name] = true
 		if allowed[name] || strings.HasPrefix(name, "LC_") {
+			if pseudonymKey != "" && strings.Contains(value, pseudonymKey) ||
+				rawPseudonymKey != "" && strings.Contains(value, rawPseudonymKey) {
+				return nil, ErrConfig
+			}
 			result = append(result, entry)
 		}
 	}
@@ -203,17 +222,17 @@ func load(r io.Reader, baseDir string) (*Config, error) {
 	if err != nil {
 		return nil, ErrConfig
 	}
-	root, ok := object(value, "version", "upstream", "redaction", "tools", "limits", "audit")
+	root, ok := object(value, "version", "upstream", "redaction", "privacy", "tools", "limits", "audit")
 	if !ok || root["version"] != yamlInt(1) {
 		return nil, ErrConfig
 	}
-	for _, key := range []string{"upstream", "redaction", "tools", "limits", "audit"} {
+	for _, key := range []string{"upstream", "redaction", "privacy", "tools", "limits", "audit"} {
 		if v, present := root[key]; present && v == nil {
 			return nil, ErrConfig
 		}
 	}
 	c := defaults()
-	if !c.parseUpstream(root["upstream"]) || !c.parseRedaction(root["redaction"]) ||
+	if !c.parseUpstream(root["upstream"]) || !c.parseRedaction(root["redaction"]) || !c.parsePrivacy(root["privacy"]) ||
 		!c.parseLimits(root["limits"]) || !c.parseAudit(root["audit"]) || !c.parseTools(root["tools"]) {
 		return nil, ErrConfig
 	}

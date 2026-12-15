@@ -173,6 +173,10 @@ func prepare(config *policy.Config, hostEnv []string) (runtimeConfig, error) {
 	if err != nil {
 		return runtimeConfig{}, ErrConfig
 	}
+	privacy, err := config.PrivacySettings(hostEnv)
+	if err != nil {
+		return runtimeConfig{}, ErrConfig
+	}
 	frames, err := frameLimits(limits)
 	if err != nil {
 		return runtimeConfig{}, err
@@ -185,6 +189,11 @@ func prepare(config *policy.Config, hostEnv []string) (runtimeConfig, error) {
 		MaxCatalogTools:    policy.MaxTools,
 		SensitiveFields:    redaction.SensitiveFields,
 		AdditionalRules:    mapRules(config.AdditionalRules()),
+		ProjectFields:      privacy.Project,
+		AllowedFields:      privacy.AllowFields,
+		MaskFields:         privacy.MaskFields,
+		PseudonymFields:    privacy.PseudonymFields,
+		PseudonymKey:       privacy.PseudonymKey,
 	})
 	if err != nil {
 		return runtimeConfig{}, ErrConfig
