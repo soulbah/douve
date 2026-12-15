@@ -2,6 +2,7 @@ package sanitize
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"math"
@@ -195,6 +196,43 @@ func TestSanitizeToolResultHandlesContextualFormats(t *testing.T) {
 	}
 }
 
+func TestSanitizeToolResultPreservesIncidentDiagnostics(t *testing.T) {
+	sanitizer := newTestSanitizer(t, Config{})
+	secret := "synthetic-incident-secret-password"
+	payload := map[string]any{
+		"timestamp":      "2026-12-15T10:21:05Z",
+		"incident_id":    "INC-2026-12015",
+		"error_code":     "HTTP_503",
+		"correlation_id": "corr-77",
+		"password":       secret,
+		"message":        "upstream timeout while listing resources",
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := sanitizer.SanitizeToolResult(context.Background(), &mcp.CallToolResult{
+		Content:           []mcp.Content{&mcp.TextContent{Text: string(encoded)}},
+		StructuredContent: payload,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	text := resultText(t, result)
+	structured := result.StructuredContent.(map[string]any)
+	for _, field := range []string{"timestamp", "incident_id", "error_code", "correlation_id", "message"} {
+		value := payload[field]
+		if structured[field] != value || !strings.Contains(text, value.(string)) {
+			t.Fatalf("diagnostic field %q was not preserved", field)
+		}
+	}
+	if structured["password"] != defaultReplacement || !strings.Contains(text, defaultReplacement) {
+		t.Fatal("secret was not redacted while preserving diagnostics")
+	}
+	assertNoSecrets(t, result, secret)
+}
+
 func TestSanitizeToolResultRedactsCapabilityURLsAndCredentials(t *testing.T) {
 	sanitizer := newTestSanitizer(t, Config{})
 	signature := "synthetic%2Furl-signature-72"
@@ -257,6 +295,30 @@ func TestSanitizeToolResultPreservesOrdinaryRemoteURLs(t *testing.T) {
 	}
 }
 
+func TestSanitizeToolResultMasksConfiguredLogLinks(t *testing.T) {
+	sanitizer := newTestSanitizer(t, Config{SensitiveFields: []string{"logs_url", "download_url"}})
+	link := "https://example.test/synthetic-download"
+	result, err := sanitizer.SanitizeToolResult(context.Background(), &mcp.CallToolResult{
+		Content: []mcp.Content{
+			&mcp.TextContent{Text: `{"method":"get_job_logs","logs_url":"` + link + `","message":"ok"}`},
+		},
+		StructuredContent: map[string]any{
+			"method":   "get_job_logs",
+			"logs_url": link,
+			"message":  "ok",
+		},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.StructuredContent.(map[string]any)["logs_url"] != defaultReplacement {
+		t.Fatal("configured log link field was not replaced")
+	}
+	if strings.Contains(resultText(t, result), link) {
+		t.Fatal("configured log link leaked in text output")
+	}
+}
+
 func TestSanitizeToolResultRedactsEscapedCopies(t *testing.T) {
 	rawSecret := `synthetic\u002djson-secret`
 	decodedSecret := "synthetic-json-secret"
@@ -273,6 +335,33 @@ func TestSanitizeToolResultRedactsEscapedCopies(t *testing.T) {
 	assertNoSecrets(t, result, rawSecret, decodedSecret)
 }
 
+func TestSanitizeContextualMultilineAndEncodedValues(t *testing.T) {
+	sanitizer := newTestSanitizer(t, Config{})
+	secret := "synthetic-multiline-first\nsynthetic-multiline-second\n"
+	multiline := "status: failed\npassword: |\n  synthetic-multiline-first\n  synthetic-multiline-second\n"
+	result, err := sanitizer.SanitizeToolResult(context.Background(), testTextResult(multiline), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertNoSecrets(t, result, "synthetic-multiline-first", "synthetic-multiline-second")
+	if !strings.Contains(resultText(t, result), "status: failed") {
+		t.Fatal("multiline masking lost the diagnostic")
+	}
+
+	encoded := base64.StdEncoding.EncodeToString([]byte(secret))
+	result, err = sanitizer.SanitizeToolResult(context.Background(), &mcp.CallToolResult{
+		Content:           []mcp.Content{&mcp.TextContent{Text: "encoded copy: " + encoded}},
+		StructuredContent: map[string]any{"password": encoded, "status": "failed"},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertNoSecrets(t, result, encoded)
+	if result.StructuredContent.(map[string]any)["password"] != defaultReplacement {
+		t.Fatal("encoded value under a sensitive field was not masked")
+	}
+}
+
 func TestSanitizeToolResultRejectsUnsupportedAndAmbiguousInput(t *testing.T) {
 	sanitizer := newTestSanitizer(t, Config{})
 	tests := []struct {
@@ -282,6 +371,10 @@ func TestSanitizeToolResultRejectsUnsupportedAndAmbiguousInput(t *testing.T) {
 		{
 			name:   "opaque content",
 			result: &mcp.CallToolResult{Content: []mcp.Content{&mcp.ImageContent{Data: []byte("synthetic image"), MIMEType: "image/png"}}},
+		},
+		{
+			name:   "non-object structured content",
+			result: &mcp.CallToolResult{StructuredContent: []any{"synthetic-value"}},
 		},
 		{
 			name:   "input request",

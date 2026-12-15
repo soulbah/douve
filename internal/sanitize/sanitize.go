@@ -333,6 +333,9 @@ func (s *Sanitizer) SanitizeToolResult(ctx context.Context, input *mcp.CallToolR
 		if err != nil {
 			return nil, ErrRejected
 		}
+		if _, ok := structured.(map[string]any); !ok {
+			return nil, ErrRejected
+		}
 	}
 
 	if structured != nil {

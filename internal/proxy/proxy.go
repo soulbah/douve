@@ -76,11 +76,35 @@ type runtimeConfig struct {
 type auditLog struct {
 	logger  *slog.Logger
 	enabled bool
+	counts  *auditCounts
+}
+
+type auditCounts struct {
+	allowed  atomic.Uint64
+	denied   atomic.Uint64
+	filtered atomic.Uint64
+	failed   atomic.Uint64
+	timeout  atomic.Uint64
 }
 
 func (a auditLog) event(event, reason, tool string, duration ...time.Duration) {
 	if !a.enabled || a.logger == nil {
 		return
+	}
+	if a.counts != nil {
+		switch event {
+		case "tool_allowed":
+			a.counts.allowed.Add(1)
+		case "tool_denied", "method_denied":
+			a.counts.denied.Add(1)
+		case "response_filtered":
+			a.counts.filtered.Add(1)
+		case "response_rejected", "upstream_error", "protocol_error", "downstream_error", "catalog_error":
+			a.counts.failed.Add(1)
+		}
+		if reason == "call_timeout" {
+			a.counts.timeout.Add(1)
+		}
 	}
 	attrs := []any{"event", event}
 	if reason != "" {
@@ -93,6 +117,16 @@ func (a auditLog) event(event, reason, tool string, duration ...time.Duration) {
 		attrs = append(attrs, "duration", duration[0])
 	}
 	a.logger.Info("douve_event", attrs...)
+}
+
+func (a auditLog) stop() {
+	if !a.enabled || a.logger == nil || a.counts == nil {
+		return
+	}
+	a.logger.Info("douve_event", "event", "stopped",
+		"allowed", a.counts.allowed.Load(), "denied", a.counts.denied.Load(),
+		"filtered", a.counts.filtered.Load(), "failed", a.counts.failed.Load(),
+		"timeouts", a.counts.timeout.Load())
 }
 
 // ValidateConfig checks the policy and runtime limits without connecting.
@@ -188,6 +222,7 @@ func Run(ctx context.Context, options Options) error {
 	audit := auditLog{
 		logger:  slog.New(slog.NewTextHandler(options.Stderr, nil)),
 		enabled: config.auditEnabled,
+		counts:  &auditCounts{},
 	}
 	client := mcp.NewClient(&mcp.Implementation{Name: "douve", Version: version}, &mcp.ClientOptions{
 		Capabilities:   &mcp.ClientCapabilities{},
@@ -213,6 +248,8 @@ func Run(ctx context.Context, options Options) error {
 		audit.event("upstream_error", "connect_failed", "")
 		return ErrUpstream
 	}
+	audit.event("started", "", "")
+	defer audit.stop()
 	if options.URL != "" {
 		result := upstreamSession.InitializeResult()
 		if result == nil || result.ProtocolVersion < "2025-03-26" || result.ProtocolVersion > "2025-11-25" ||
@@ -512,6 +549,7 @@ func toolHandler(
 			return sanitize.SafeToolErrorResult(), nil
 		}
 
+		audit.event("tool_allowed", "", name, time.Since(started))
 		result, err := upstream.CallTool(callCtx, &mcp.CallToolParams{
 			Name:      name,
 			Arguments: json.RawMessage(raw),
@@ -530,7 +568,6 @@ func toolHandler(
 		}
 		if result.IsError {
 			audit.event("upstream_error", "tool_error", name, time.Since(started))
-			return sanitize.SafeToolErrorResult(), nil
 		}
 
 		var validator sanitize.OutputSchemaValidator
@@ -542,13 +579,27 @@ func toolHandler(
 			audit.event("response_rejected", "sanitization_failed", name, time.Since(started))
 			return sanitize.SafeToolErrorResult(), nil
 		}
+		if safe.IsError && !hasErrorText(safe) {
+			audit.event("response_rejected", "empty_tool_error", name, time.Since(started))
+			return sanitize.SafeToolErrorResult(), nil
+		}
 		if containsCredential(safe, config.bearer) || containsCredential(safe, config.listenBearer) {
 			audit.event("response_rejected", "credential_detected", name, time.Since(started))
 			return sanitize.SafeToolErrorResult(), nil
 		}
+		audit.event("response_filtered", "", name, time.Since(started))
 		audit.event("tool_call", "completed", name, time.Since(started))
 		return safe, nil
 	}
+}
+
+func hasErrorText(result *mcp.CallToolResult) bool {
+	for _, content := range result.Content {
+		if text, ok := content.(*mcp.TextContent); ok && text != nil && strings.TrimSpace(text.Text) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func containsCredential(value any, bearer string) bool {

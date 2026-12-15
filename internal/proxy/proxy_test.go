@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -70,7 +71,7 @@ func TestProxyChild(t *testing.T) {
 		return nil, nil, errors.New("SYNTHETIC_ERROR_MARKER")
 	})
 	mcp.AddTool(server, &mcp.Tool{Name: "error_details"}, func(_ context.Context, _ *mcp.CallToolRequest, _ proxyEmptyInput) (*mcp.CallToolResult, any, error) {
-		return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: "private diagnostic marker"}}}, nil, nil
+		return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: "status=failed password=synthetic-error-password code=E42"}}}, nil, nil
 	})
 	mcp.AddTool(server, &mcp.Tool{Name: "environment"}, func(_ context.Context, _ *mcp.CallToolRequest, _ proxyEmptyInput) (*mcp.CallToolResult, proxyValueOutput, error) {
 		return nil, proxyValueOutput{Value: os.Getenv("SYNTHETIC_ENV_MARKER")}, nil
@@ -286,13 +287,14 @@ func TestLoadedEmptyAllowlistDeniesEveryTool(t *testing.T) {
 	}
 }
 
-func TestUpstreamToolErrorIsNotRelayedWithoutCustomRules(t *testing.T) {
+func TestUpstreamToolErrorIsSanitizedWithoutCustomRules(t *testing.T) {
 	session, _, closeProxy := startProxy(t, nil, []string{"PATH=/usr/bin:/bin"})
 	defer closeProxy()
 	result := callProxyTool(t, session, "error_details", map[string]any{})
 	encoded, err := json.Marshal(result)
-	if err != nil || !result.IsError || strings.Contains(string(encoded), "private diagnostic marker") {
-		t.Fatal("upstream tool error was relayed")
+	if err != nil || !result.IsError || strings.Contains(string(encoded), "synthetic-error-password") ||
+		!strings.Contains(string(encoded), "E42") || !strings.Contains(string(encoded), "[REDACTED]") {
+		t.Fatal("upstream tool error was not sanitized while preserving the diagnostic")
 	}
 }
 
@@ -307,6 +309,103 @@ func TestAuditDisabled(t *testing.T) {
 	if stderr.String() != "" {
 		t.Fatal("disabled audit emitted diagnostics")
 	}
+}
+
+func TestAuditSummaryCountsAndDoesNotLeak(t *testing.T) {
+	session, stderr, closeProxy := startProxy(t, nil, []string{"PATH=/usr/bin:/bin"})
+	_ = callProxyTool(t, session, "echo", map[string]any{"value": "password=synthetic-audit-secret"})
+	_ = callProxyTool(t, session, "unknown", map[string]any{})
+	closeProxy()
+	log := stderr.String()
+	for _, expected := range []string{"event=started", "event=tool_allowed", "event=tool_denied", "event=response_filtered", "event=stopped", "allowed=1", "filtered=1"} {
+		if !strings.Contains(log, expected) {
+			t.Fatalf("audit summary is missing %q", expected)
+		}
+	}
+	if strings.Contains(log, "denied=0") {
+		t.Fatal("audit summary did not count the denied call")
+	}
+	if strings.Contains(log, "synthetic-audit-secret") || strings.Contains(log, "SYNTHETIC_CHILD_STDERR_MARKER") {
+		t.Fatal("audit exposed a synthetic secret or child stderr")
+	}
+}
+
+func TestToolErrorRejectsUnsafeContent(t *testing.T) {
+	config := loadProxyPolicy(t, 1, "5s")
+	runtime, err := prepare(config, []string{"PATH=/usr/bin:/bin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine, err := policy.New(config, []policy.Tool{{
+		Name: "echo", InputSchema: json.RawMessage(`{"type":"object","properties":{"value":{"type":"string"}},"required":["value"],"additionalProperties":false}`),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, input := range []*mcp.CallToolResult{
+		{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: `{"password":"synthetic-private","password":"other"}`}}},
+		{IsError: true, Content: []mcp.Content{&mcp.ImageContent{Data: []byte("synthetic-private"), MIMEType: "image/png"}}},
+		{IsError: true},
+		{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: "  "}}},
+	} {
+		caller := fixedCaller{result: input}
+		handler := toolHandler("echo", engine, runtime, caller, make(chan struct{}, 1), auditLog{})
+		result, err := handler(context.Background(), &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{
+			Name: "echo", Arguments: json.RawMessage(`{"value":"SYNTHETIC_ALLOWED"}`),
+		}})
+		if err != nil || result == nil || !result.IsError || strings.Contains(encodedResult(t, result), "synthetic-private") ||
+			!strings.Contains(encodedResult(t, result), "could not be sanitized safely") {
+			t.Fatal("unsafe business error was not replaced")
+		}
+	}
+}
+
+func TestAuditCountsTimeoutAndFilterFailure(t *testing.T) {
+	config := loadProxyPolicy(t, 1, "100ms")
+	runtime, err := prepare(config, []string{"PATH=/usr/bin:/bin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine, err := policy.New(config, []policy.Tool{{
+		Name: "echo", InputSchema: json.RawMessage(`{"type":"object","properties":{"value":{"type":"string"}},"required":["value"],"additionalProperties":false}`),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := &lockedBuffer{}
+	counts := &auditCounts{}
+	audit := auditLog{enabled: true, logger: slog.New(slog.NewTextHandler(log, nil)), counts: counts}
+	request := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{
+		Name: "echo", Arguments: json.RawMessage(`{"value":"SYNTHETIC_ALLOWED"}`),
+	}}
+	blocked := &blockingCaller{started: make(chan struct{}), release: make(chan struct{})}
+	result, err := toolHandler("echo", engine, runtime, blocked, make(chan struct{}, 1), audit)(context.Background(), request)
+	if err != nil || result == nil || !result.IsError {
+		t.Fatal("timeout did not yield a safe result")
+	}
+	invalid := fixedCaller{result: &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.ImageContent{
+		Data: []byte("synthetic-private-binary"), MIMEType: "image/png",
+	}}}}
+	result, err = toolHandler("echo", engine, runtime, invalid, make(chan struct{}, 1), audit)(context.Background(), request)
+	if err != nil || result == nil || !result.IsError {
+		t.Fatal("unsafe error content did not yield a safe result")
+	}
+	audit.stop()
+	text := log.String()
+	for _, expected := range []string{"allowed=2", "failed=3", "timeouts=1", "reason=call_timeout", "reason=sanitization_failed"} {
+		if !strings.Contains(text, expected) {
+			t.Fatalf("audit missing %q", expected)
+		}
+	}
+	if strings.Contains(text, "synthetic-private-binary") || strings.Contains(text, "SYNTHETIC_ALLOWED") {
+		t.Fatal("audit exposed raw data")
+	}
+}
+
+type fixedCaller struct{ result *mcp.CallToolResult }
+
+func (c fixedCaller) CallTool(context.Context, *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+	return c.result, nil
 }
 
 func TestToolHandlerBoundsConcurrencyAndCalls(t *testing.T) {

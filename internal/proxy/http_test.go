@@ -40,6 +40,11 @@ func syntheticHTTPServer(t *testing.T, jsonResponse bool, intercept func(http.Re
 	mcp.AddTool(server, &mcp.Tool{Name: "blocked"}, func(context.Context, *mcp.CallToolRequest, proxyEmptyInput) (*mcp.CallToolResult, proxyValueOutput, error) {
 		return nil, proxyValueOutput{Value: "unexpected"}, nil
 	})
+	server.AddTool(&mcp.Tool{Name: "business_error", InputSchema: map[string]any{"type": "object"}}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{
+			&mcp.TextContent{Text: "status=failed password=synthetic-http-error-secret code=E42"},
+		}}, nil
+	})
 	server.AddTool(&mcp.Tool{Name: "business", InputSchema: map[string]any{"type": "object"}}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		data := map[string]any{
 			"customer_id": "synthetic-customer-789",
@@ -156,6 +161,18 @@ tools:
 				t.Fatal("HTTP diagnostics exposed host-controlled information")
 			}
 		})
+	}
+}
+
+func TestHTTPBusinessErrorSanitized(t *testing.T) {
+	upstream, _ := syntheticHTTPServer(t, true, nil)
+	session, stderr, closeProxy := startProxyWithOptions(t, httpOptions(upstream.URL, nil))
+	result := callProxyTool(t, session, "business_error", map[string]any{})
+	body := encodedResult(t, result)
+	closeProxy()
+	if !result.IsError || !strings.Contains(body, "E42") || !strings.Contains(body, "[REDACTED]") ||
+		strings.Contains(body, "synthetic-http-error-secret") || strings.Contains(stderr.String(), "synthetic-http-error-secret") {
+		t.Fatal("HTTP business error was not safely sanitized")
 	}
 }
 
