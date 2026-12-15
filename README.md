@@ -9,6 +9,9 @@ external responsibilities.
 
 ## Build and use
 
+For standalone archives, checksum verification, Homebrew installation and
+security updates, see the [distribution guide](docs/distribution.md).
+
 - Go 1.27.5 or newer, Git, Make, and a working C toolchain for the race detector. Go's `GOTOOLCHAIN=auto` can download the minimum Go toolchain; dependencies come from the configured Go module proxy.
 - `make setup` enables the versioned pre-commit hook in this repository only. It runs `make check` against the working tree; no global configuration is changed.
 - `make check` checks formatting, tests, and `go vet`. `make verify` additionally runs the race detector, CGO-free cross-compilation, and `go mod verify`.
