@@ -1,94 +1,77 @@
 # Douve
 
-Douve is an MCP tool proxy for the `douve` CLI. It sits between an MCP client
-and one upstream server, helping you restrict available tools and filter
-responses before they reach the client.
+**Douve is a lightweight security proxy for MCP.**
 
-For example, a policy can expose only a lookup tool while the response filter
-replaces a recognized sensitive field:
+With a single YAML policy, Douve controls which tools your agent can call, validates arguments and redacts sensitive data from responses.
 
-```text
-Upstream result:  {"status":"ready","password":"example-only"}
-Client receives:  {"status":"ready","password":"[REDACTED]"}
+A payment times out during checkout. Your agent needs the error and trace ID to investigate, but the same log entry contains customer details and a signed checkout link:
+
+```diff
+ {
+   "status": 502,
+   "error": "payment_provider_timeout",
+   "duration_ms": 30000,
+   "trace_id": "trace-42",
+-  "customer_email": "customer@example.com",
+-  "client_ip": "192.0.2.42",
+-  "checkout_url": "https://checkout.example.com/resume?expires=1893456000&signature=example-signature"
++  "customer_email": "[REDACTED]",
++  "client_ip": "[REDACTED]",
++  "checkout_url": "[REDACTED]"
+ }
 ```
-
-This illustrates one supported field pattern, not a guarantee that every
-secret or personal value will be detected. Tool outputs remain untrusted.
-Douve is not a sandbox, an access-control boundary, or a prompt-injection
-defense. Use separate host, network and identity controls.
 
 ## Install
 
-From a trusted checkout, use an authenticated GitHub CLI account. For a private
-repository, that account also needs access to its releases:
-
 ```sh
-./install.sh
-douve --version
-douve --help
+curl -fsSL https://soulbah.github.io/douve/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
 ```
 
-The installer supports macOS ARM64 and Linux AMD64/ARM64. It needs GitHub CLI,
-Python 3.11 or newer and a published release. It verifies the downloaded
-archive against its release checksum before replacing the binary; the checksum
-does not independently prove provenance. See the [distribution guide](docs/distribution.md)
-for an explicit version, a custom installation prefix and offline builds.
-Before a release is available, build from a trusted checkout instead:
+[Installation options and source builds](docs/distribution.md) for macOS ARM64 and Linux AMD64/ARM64.
 
-```sh
-go build -trimpath -o bin/douve ./cmd/douve
-export PATH="$PWD/bin:$PATH"
-./bin/douve --version
-```
+## Give your agent access to logs
 
-## Try a policy
+Replace `get_service_logs` with the name of the log tool your server exposes.
 
-This example uses only the deliberately unprotected synthetic server included
-in the repository. Never connect that server to real data or infrastructure.
-Build it with Go 1.27.5 or newer:
+`policy.yaml`:
 
-```sh
-go build -o bin/synthetic-server ./testdata/mcp-server
-cat > policy.yaml <<'YAML'
+```yaml
 version: 1
+redaction:
+  sensitive_fields: [customer_email, client_ip, checkout_url]
 tools:
-  allow: [echo]
-YAML
-douve check policy.yaml
+  allow: [get_service_logs]
 ```
 
-Configure an MCP client to launch the following command and arguments,
-substituting absolute paths for the placeholders:
+```sh
+douve check policy.yaml
+douve --config policy.yaml -- ./your-mcp-server
+```
+
+In your MCP client, replace the server’s launch command with `douve`. Put the original command and its arguments after `--`:
 
 ```json
 {
-  "command": "/absolute/path/to/douve",
-  "args": [
-    "--config", "/absolute/path/to/policy.yaml",
-    "--", "/absolute/path/to/synthetic-server"
-  ]
+  "command": "douve",
+  "args": ["--config", "/path/to/policy.yaml", "--", "/path/to/your-mcp-server"]
 }
 ```
 
-The client can discover and call the synthetic `echo` tool, but not the
-fixture's other tools. `douve check` validates the policy without starting
-the upstream. For a real upstream, replace the fixture command with the
-server's executable and configure only the tools and environment it needs.
-The host remains responsible for its credentials and permissions.
+Reconnect your client. It should list only `get_service_logs` for this connection. Douve also blocks calls to unlisted tools by name before they reach the server.
 
-Without `--config`, all discovered tools are eligible: this is **not** a
-read-only mode. With an explicit policy, an absent or empty `tools.allow`
-denies all tools. Filtering is best-effort, and unsupported or unsafe results
-may be rejected rather than forwarded.
+> **Policy defaults:** Without `--config`, Douve filters responses from all discovered tools. With a policy, an empty or missing `tools.allow` blocks every tool.
 
-## Explore
+## Go further
 
-- [Example policies](examples/README.md): synthetic allowlists and constraints.
-- [Privacy controls](docs/privacy.md): field projection, masking and pseudonyms.
-- [Upstream HTTP](docs/upstream-http.md) and [local HTTP](docs/local-http.md):
-  optional HTTP transports and their restrictions.
-- [Distribution and updates](docs/distribution.md): releases, installation,
-  builds and security updates.
+- [Limit Kubernetes log reads to one namespace](examples/kubernetes.yaml) or [choose another policy](examples/README.md).
+- [Mask customer emails and keep IDs consistent across calls](docs/privacy.md).
+- [Connect to a remote MCP server](docs/upstream-http.md) or [serve a local HTTP client](docs/local-http.md).
 
-Douve has no selected license for its own code. Dependency notices do not
-grant rights to it; review distribution permissions before publishing.
+## License
+
+Douve is distributed under the [MIT License](LICENSE). Dependencies have their own licenses and notices, included in the release archives.
+
+## Acknowledgments
+
+Douve uses [Betterleaks](https://github.com/betterleaks/betterleaks) for secret detection. Special thanks to its maintainers and contributors.

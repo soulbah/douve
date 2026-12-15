@@ -84,7 +84,7 @@ async function main() {
     const assets = ['darwin_arm64', 'linux_amd64', 'linux_arm64'].map(
       target => join(output, `douve_${plan.tag.slice(1)}_${target}.tar.gz`)
     );
-    assets.push(join(output, 'SHA256SUMS'));
+    assets.push(join(output, 'install.sh'), join(output, 'SHA256SUMS'));
     if (!resuming) {
       if (api(`repos/${repo}/commits/main`).sha !== head) throw new Error('Main moved before tag creation');
       run('gh', ['api', '--method', 'POST', `repos/${repo}/git/refs`, '-f', `ref=refs/tags/${plan.tag}`, '-f', `sha=${head}`]);

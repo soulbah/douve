@@ -2,8 +2,6 @@
 
 `internal/sanitize` protects decoded MCP tool results and tool-catalogue metadata before they are returned to a caller. It returns a fresh SDK value or the generic `sanitize.ErrRejected`; callers must replace rejected results with `SafeToolErrorResult` or `SafeProtocolError` rather than forwarding upstream errors.
 
-The sanitizer is not a proxy, authorization policy, schema implementation, or prompt-injection defense. Tool output and catalogue text remain untrusted data. Keep it separate from trusted instructions, and let the policy layer authorize tools and validate tool arguments.
-
 ## API contract
 
 - `SanitizeToolResult` accepts an already-decoded `*mcp.CallToolResult`. It supports `*mcp.TextContent` and JSON-object `StructuredContent`; any other content type, non-object structured content, input request, or request state rejects the complete result.
@@ -38,8 +36,4 @@ Apply the sanitizer to every successful and tool-error result before it crosses 
 
 Optional projections, targeted masking and pseudonymization are described in [privacy.md](privacy.md). Built-in and custom scanners are best-effort; contextual rules cover only the documented shapes and do not detect all personal data or secrets.
 
-The synthetic regression corpus includes a YAML block scalar in a sensitive
-field, a base64-encoded value in a sensitive field and its text copy, and a
-recognized token alongside an ignore directive. The encoded-value test relies
-on the field context; it does not claim that arbitrary base64 strings or every
-multiline secret are detected.
+Field context can identify a base64-encoded value in a sensitive field; an arbitrary encoded string without that context is not necessarily detected.
