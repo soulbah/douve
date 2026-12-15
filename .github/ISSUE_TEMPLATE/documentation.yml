@@ -1,0 +1,21 @@
+name: Documentation request
+description: Suggest a documentation correction or addition.
+labels: ["documentation"]
+body:
+  - type: input
+    id: location
+    attributes:
+      label: Documentation location
+      description: Provide a link or the name of the relevant page.
+  - type: textarea
+    id: change
+    attributes:
+      label: What should change?
+      description: Describe what is missing, unclear, or incorrect.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Use synthetic examples only. Do not include secrets or private data.
