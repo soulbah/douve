@@ -66,10 +66,30 @@ test('semantic-release plugins detect changes and include breaking notes', async
   const plan = await planRelease({ ...options, commits: [
     { hash: 'b'.repeat(40), message: 'feat(api)!: remove old API\n\nBREAKING CHANGE: clients must migrate' },
     { hash: 'c'.repeat(40), message: 'fix(cli): handle failure' },
-  ] });
+  ], lastTag: 'v2026.1214.1' });
   assert.equal(plan.tag, 'v2026.1215.1');
   assert.equal(plan.type, 'major');
   assert.match(plan.notes, /BREAKING CHANGES/);
   assert.match(plan.notes, /clients must migrate/);
   assert.match(plan.notes, /handle failure/);
+});
+
+test('initial feature release omits historical fixes but keeps breaking fixes', async () => {
+  const options = { head: 'a'.repeat(40), date: new Date('2026-12-15T00:00:00Z'),
+    repositoryUrl: 'https://github.com/example/example' };
+  const commits = [
+    { hash: 'b'.repeat(40), message: 'feat(cli): add option' },
+    { hash: 'c'.repeat(40), message: 'fix(cli): address earlier bug' },
+    { hash: 'd'.repeat(40), message: 'fix(api): change interface\n\nBREAKING CHANGE: clients must migrate' },
+    { hash: 'e'.repeat(40), message: 'fix(cli)!: remove legacy flag' },
+  ];
+  const first = await planRelease({ ...options, commits });
+  assert.match(first.notes, /add option/);
+  assert.doesNotMatch(first.notes, /address earlier bug/);
+  assert.match(first.notes, /clients must migrate/);
+  assert.match(first.notes, /remove legacy flag/);
+  const subsequent = await planRelease({ ...options, commits, lastTag: 'v2026.1214.1' });
+  assert.match(subsequent.notes, /address earlier bug/);
+  const fixesOnly = await planRelease({ ...options, commits: [commits[1]] });
+  assert.match(fixesOnly.notes, /address earlier bug/);
 });

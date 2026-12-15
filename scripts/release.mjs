@@ -44,8 +44,14 @@ export async function planRelease({ commits, lastTag, head, date, repositoryUrl,
   if (!type) return null;
   const tag = resumeTag || nextTag(date, lastTag);
   if (resumeTag) parseTag(resumeTag);
+  // Historical fixes describe unreleased development, not changes from a prior release.
+  const initialFeature = !lastTag && commits.some(({ message }) => /^feat(?:\([^)]+\))?!?:/.test(message));
+  const noteCommits = initialFeature
+    ? commits.filter(({ message }) => !/^fix(?:\([^)]+\))?:/.test(message) ||
+      /^BREAKING[ -]CHANGE:/m.test(message))
+    : commits;
   const notes = await generateNotes(config, {
-    commits, cwd: process.cwd(), logger,
+    commits: noteCommits, cwd: process.cwd(), logger,
     lastRelease: lastTag ? { gitTag: lastTag } : {},
     nextRelease: { gitTag: tag, gitHead: head, version: tag.slice(1) },
     options: { repositoryUrl },
