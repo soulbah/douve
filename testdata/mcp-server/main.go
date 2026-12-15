@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"os"
 
-	"example.com/douve/internal/testserver"
+	"github.com/soulbah/douve/internal/testserver"
 )
 
 func main() {

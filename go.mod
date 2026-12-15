@@ -1,4 +1,4 @@
-module example.com/douve
+module github.com/soulbah/douve
 
 go 1.27.5
 

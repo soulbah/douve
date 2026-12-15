@@ -19,7 +19,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"example.com/douve/internal/testserver"
+	"github.com/soulbah/douve/internal/testserver"
 )
 
 func TestTransportChild(t *testing.T) {

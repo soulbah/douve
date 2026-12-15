@@ -16,8 +16,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"example.com/douve/internal/policy"
-	"example.com/douve/internal/transport"
+	"github.com/soulbah/douve/internal/policy"
+	"github.com/soulbah/douve/internal/transport"
 )
 
 var (

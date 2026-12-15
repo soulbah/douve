@@ -17,7 +17,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"example.com/douve/internal/transport"
+	"github.com/soulbah/douve/internal/transport"
 )
 
 func TestPrivacyUpstream(t *testing.T) {

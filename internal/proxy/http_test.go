@@ -20,7 +20,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"example.com/douve/internal/policy"
+	"github.com/soulbah/douve/internal/policy"
 )
 
 const syntheticBearer = "synthetic-bearer-8347"

@@ -12,7 +12,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"example.com/douve/internal/jsonutil"
+	"github.com/soulbah/douve/internal/jsonutil"
 )
 
 type budget struct {

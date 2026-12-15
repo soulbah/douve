@@ -18,7 +18,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"example.com/douve/internal/policy"
+	"github.com/soulbah/douve/internal/policy"
 )
 
 const localTestBearer = "synthetic-local-token-0123456789abcdef"

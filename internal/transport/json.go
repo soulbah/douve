@@ -9,7 +9,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 
-	"example.com/douve/internal/jsonutil"
+	"github.com/soulbah/douve/internal/jsonutil"
 )
 
 // validateJSON bounds nesting before decoding an entire value and rejects keys

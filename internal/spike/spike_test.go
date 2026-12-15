@@ -17,7 +17,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"go.yaml.in/yaml/v3"
 
-	"example.com/douve/internal/testserver"
+	"github.com/soulbah/douve/internal/testserver"
 )
 
 // This seam tests failure handling without defining a product sanitizer.
