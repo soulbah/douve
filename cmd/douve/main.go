@@ -10,8 +10,8 @@ import (
 	"strings"
 	"syscall"
 
-	"example.com/douve/internal/policy"
-	"example.com/douve/internal/proxy"
+	"github.com/soulbah/douve/internal/policy"
+	"github.com/soulbah/douve/internal/proxy"
 )
 
 var version = "dev"

@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"example.com/douve/internal/jsonutil"
+	"github.com/soulbah/douve/internal/jsonutil"
 )
 
 var errInvalidJSON = errors.New("invalid or ambiguous JSON")

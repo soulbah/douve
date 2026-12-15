@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"example.com/douve/internal/policy"
+	"github.com/soulbah/douve/internal/policy"
 )
 
 var candidateTools = []string{

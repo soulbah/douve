@@ -19,7 +19,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"example.com/douve/internal/transport"
+	"github.com/soulbah/douve/internal/transport"
 )
 
 func TestVersionAndHelpOutput(t *testing.T) {
