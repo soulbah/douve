@@ -6,7 +6,7 @@ Douve uses [Betterleaks](https://github.com/betterleaks/betterleaks) to detect s
 
 With a policy that allows only `get_service_logs`, an agent can investigate a payment failure without being able to issue a refund:
 
-![Douve masks the signed URL in payment logs and blocks refund requests.](https://raw.githubusercontent.com/soulbah/douve/main/docs/assets/douve-sequence.svg)
+![Douve masks the signed URL in payment logs and blocks refund requests.](docs/assets/douve-sequence.svg)
 
 A checkout request fails with a `502`. Your agent can see that the payment provider timed out after 30 seconds and use the trace ID to investigate. Douve’s built-in URL rules mask the signed link that would let someone resume checkout:
 
