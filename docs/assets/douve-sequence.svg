@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="330" viewBox="0 0 1040 330" role="img" aria-labelledby="title desc">
+  <title id="title">Douve protects an agent using a payments server</title>
+  <desc id="desc">The agent requests service logs through Douve. The server returns a signed URL, which Douve redacts before returning the result. A refund request is denied by policy and does not reach the server.</desc>
+  <style>
+    .label { fill: #24292f; font: 600 18px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    .message { fill: #24292f; font: 15px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    .code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+    .line { stroke: #57606a; stroke-width: 1.5; fill: none; }
+    .guide { stroke: #d0d7de; stroke-width: 1; stroke-dasharray: 4 6; }
+    .secret { fill: #cf222e; font-weight: 700; }
+    .redacted { fill: #1a7f37; font-weight: 700; }
+    @media (prefers-color-scheme: dark) {
+      .label, .message { fill: #e6edf3; }
+      .line { stroke: #a0aab6; }
+      .guide { stroke: #484f58; }
+      .secret { fill: #ff7b72; }
+      .redacted { fill: #56d364; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10" fill="none" stroke="context-stroke" stroke-width="1.5"/>
+    </marker>
+  </defs>
+  <text class="label" x="125" y="34" text-anchor="middle">AI agent</text>
+  <text class="label" x="520" y="34" text-anchor="middle">Douve</text>
+  <text class="label" x="900" y="34" text-anchor="middle">Payments MCP server</text>
+  <rect x="125" y="205" width="395" height="95" fill="#cf222e" fill-opacity="0.1"/>
+  <path class="guide" d="M125 54 V314 M520 54 V314 M900 54 V230"/>
+
+  <text class="message code" x="510" y="78" text-anchor="middle">get_service_logs</text>
+  <path class="line" d="M125 91 H900" marker-end="url(#arrow)"/>
+
+  <text class="message" x="710" y="121" text-anchor="middle">502 · trace-42 · <tspan class="secret">signed URL</tspan></text>
+  <path class="line" d="M900 134 H520" marker-end="url(#arrow)"/>
+
+  <text class="message" x="322" y="164" text-anchor="middle">502 · trace-42 · <tspan class="redacted">[REDACTED]</tspan></text>
+  <path class="line" d="M520 177 H125" marker-end="url(#arrow)"/>
+
+  <text class="message code" x="322" y="231" text-anchor="middle">issue_refund</text>
+  <path class="line" d="M125 244 H520" marker-end="url(#arrow)"/>
+
+  <text class="message" x="322" y="274" text-anchor="middle">Denied by policy</text>
+  <path class="line" d="M520 287 H125" marker-end="url(#arrow)"/>
+</svg>

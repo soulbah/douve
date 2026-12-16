@@ -14,7 +14,7 @@ func TestArchiveDocumentationLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	files := map[string]bool{}
-	for _, pattern := range []string{"LICENSE", "README.md", "CONTRIBUTING.md", "SECURITY.md", "docs/*.md", "examples/README.md", "examples/*.yaml"} {
+	for _, pattern := range []string{"LICENSE", "README.md", "CONTRIBUTING.md", "SECURITY.md", "docs/*.md", "docs/assets/douve-sequence.svg", "examples/README.md", "examples/*.yaml"} {
 		matches, err := filepath.Glob(filepath.Join(root, pattern))
 		if err != nil {
 			t.Fatal(err)
