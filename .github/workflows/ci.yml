@@ -9,9 +9,14 @@ permissions:
   contents: read
 
 jobs:
-  verify:
+  release-plan:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      pending: ${{ steps.plan.outputs.tag != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -21,27 +26,141 @@ jobs:
         with:
           go-version: '1.27.5'
           cache: false
+      - id: plan
+        run: go run ./tools/release plan "$RUNNER_TEMP/scope-release-notes.md"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      full: ${{ steps.classify.outputs.full }}
+      unix: ${{ steps.classify.outputs.unix }}
+      windows: ${{ steps.classify.outputs.windows }}
+      pages: ${{ steps.classify.outputs.pages }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: classify
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          if [[ "$BASE_SHA" =~ ^0+$ ]]; then
+            printf '.github/workflows/ci.yml\0' | bash scripts/classify-ci.sh >> "$GITHUB_OUTPUT"
+          else
+            git diff --name-only --no-renames -z "$BASE_SHA" "$HEAD_SHA" -- |
+              bash scripts/classify-ci.sh >> "$GITHUB_OUTPUT"
+          fi
+
+  verify:
+    needs: [changes, release-plan]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Require successful change classification
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          FULL: ${{ needs.changes.outputs.full }}
+          UNIX: ${{ needs.changes.outputs.unix }}
+          WINDOWS: ${{ needs.changes.outputs.windows }}
+          PAGES: ${{ needs.changes.outputs.pages }}
+          PLAN_RESULT: ${{ needs.release-plan.result }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          test "$CHANGES_RESULT" = success
+          [[ "$PLAN_RESULT" == success || ( "$EVENT_NAME" == pull_request && "$PLAN_RESULT" == skipped ) ]]
+          for value in "$FULL" "$UNIX" "$WINDOWS" "$PAGES"; do
+            [[ "$value" == true || "$value" == false ]]
+          done
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.5'
+          cache: false
       - run: go run ./tools/release check-publication
+      - if: needs.changes.outputs.full != 'true' && needs.release-plan.outputs.pending != 'true'
+        run: go test ./tools/release -run '^TestArchiveDocumentationLinks$'
+      - if: needs.changes.outputs.unix == 'true' && needs.changes.outputs.full != 'true' && needs.release-plan.outputs.pending != 'true'
+        run: go test ./tools/release -run '^TestInstaller'
       - run: make verify
+        if: needs.changes.outputs.full == 'true' || needs.release-plan.outputs.pending == 'true'
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+        if: needs.changes.outputs.full == 'true' || needs.release-plan.outputs.pending == 'true'
         env:
           GOTOOLCHAIN: go1.27.5
 
-  native:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: windows-2025
-            architecture: amd64
-            os_architecture: X64
-          - runner: windows-11-arm
-            architecture: arm64
-            os_architecture: Arm64
-          - runner: macos-15
-            architecture: arm64
-            os_architecture: Arm64
-    runs-on: ${{ matrix.runner }}
+  windows-amd64:
+    name: native (windows-2025, amd64, X64)
+    needs: [changes, release-plan]
+    if: always() && needs.changes.result == 'success' && (needs.release-plan.result == 'success' || (github.event_name == 'pull_request' && needs.release-plan.result == 'skipped')) && (needs.changes.outputs.full == 'true' || needs.changes.outputs.windows == 'true' || needs.release-plan.outputs.pending == 'true')
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: needs.changes.outputs.full == 'true' || needs.release-plan.outputs.pending == 'true'
+        with:
+          go-version: '1.27.5'
+          architecture: amd64
+          cache: false
+      - name: Verify native Windows architecture
+        shell: pwsh
+        run: |
+          if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -cne 'X64') { throw 'Unexpected operating system architecture' }
+      - if: needs.changes.outputs.full == 'true' || needs.release-plan.outputs.pending == 'true'
+        shell: pwsh
+        run: |
+          if ((go env GOHOSTARCH) -cne 'amd64' -or (go env GOARCH) -cne 'amd64') { throw 'Go is not native for this runner' }
+          go test ./cmd/... ./internal/... ./examples/...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - run: powershell -NoProfile -File scripts/test_install_windows.ps1
+
+  windows-arm64:
+    name: native (windows-11-arm, arm64, Arm64)
+    needs: [changes, release-plan]
+    if: always() && needs.changes.result == 'success' && (needs.release-plan.result == 'success' || (github.event_name == 'pull_request' && needs.release-plan.result == 'skipped')) && (needs.changes.outputs.full == 'true' || needs.changes.outputs.windows == 'true' || needs.release-plan.outputs.pending == 'true')
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: needs.changes.outputs.full == 'true' || needs.release-plan.outputs.pending == 'true'
+        with:
+          go-version: '1.27.5'
+          architecture: arm64
+          cache: false
+      - name: Verify native Windows architecture
+        shell: pwsh
+        run: |
+          if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -cne 'Arm64') { throw 'Unexpected operating system architecture' }
+      - if: needs.changes.outputs.full == 'true' || needs.release-plan.outputs.pending == 'true'
+        shell: pwsh
+        run: |
+          if ((go env GOHOSTARCH) -cne 'arm64' -or (go env GOARCH) -cne 'arm64') { throw 'Go is not native for this runner' }
+          go test ./cmd/... ./internal/... ./examples/...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - run: powershell -NoProfile -File scripts/test_install_windows.ps1
+
+  macos:
+    name: native (macos-15, arm64, Arm64)
+    needs: [changes, release-plan]
+    if: always() && needs.changes.result == 'success' && (needs.release-plan.result == 'success' || (github.event_name == 'pull_request' && needs.release-plan.result == 'skipped')) && (needs.changes.outputs.full == 'true' || needs.changes.outputs.unix == 'true' || needs.release-plan.outputs.pending == 'true')
+    runs-on: macos-15
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -50,34 +169,22 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.27.5'
-          architecture: ${{ matrix.architecture }}
+          architecture: arm64
           cache: false
-      - name: Verify native Windows architecture
-        if: runner.os == 'Windows'
-        shell: pwsh
-        env:
-          EXPECTED_ARCH: ${{ matrix.architecture }}
-          EXPECTED_OS_ARCH: ${{ matrix.os_architecture }}
-        run: |
-          if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -cne $env:EXPECTED_OS_ARCH) { throw 'Unexpected operating system architecture' }
-          if ((go env GOHOSTARCH) -cne $env:EXPECTED_ARCH -or (go env GOARCH) -cne $env:EXPECTED_ARCH) { throw 'Go is not native for this runner' }
       - name: Verify native macOS architecture
-        if: runner.os == 'macOS'
         shell: bash
         run: |
           test "$(uname -m)" = arm64
           test "$(go env GOHOSTARCH)" = arm64
           test "$(go env GOARCH)" = arm64
-      - if: runner.os == 'Windows'
-        run: go test ./cmd/... ./internal/... ./examples/...
-      - if: runner.os == 'Windows'
-        run: powershell -NoProfile -File scripts/test_install_windows.ps1
-      - if: runner.os == 'macOS'
+      - if: needs.changes.outputs.full == 'true' || needs.release-plan.outputs.pending == 'true'
         run: go test ./internal/transport ./internal/proxy
+      - if: needs.changes.outputs.unix == 'true' || needs.release-plan.outputs.pending == 'true'
+        run: go test ./tools/release -run '^TestInstaller'
 
   pages:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [verify, native]
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.result == 'success' && needs.changes.outputs.pages == 'true' && needs.verify.result == 'success' && (needs.windows-amd64.result == 'success' || needs.windows-amd64.result == 'skipped') && (needs.windows-arm64.result == 'success' || needs.windows-arm64.result == 'skipped') && (needs.macos.result == 'success' || needs.macos.result == 'skipped')
+    needs: [changes, verify, windows-amd64, windows-arm64, macos]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -105,8 +212,8 @@ jobs:
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
   release:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [verify, native]
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.release-plan.result == 'success' && needs.release-plan.outputs.pending == 'true' && needs.changes.result == 'success' && needs.verify.result == 'success' && needs.windows-amd64.result == 'success' && needs.windows-arm64.result == 'success' && needs.macos.result == 'success'
+    needs: [release-plan, changes, verify, windows-amd64, windows-arm64, macos]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

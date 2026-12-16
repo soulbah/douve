@@ -72,8 +72,11 @@ func remoteMain(repo string) (string, error) {
 
 func remoteRelease(repo, tag string) (*releaseState, error) {
 	body, exists, err := api("repos/"+repo+"/releases/tags/"+tag, true)
-	if err != nil || !exists {
+	if err != nil {
 		return nil, err
+	}
+	if !exists {
+		return findDraftRelease(repo, tag)
 	}
 	var response struct {
 		Draft      *bool `json:"draft"`
@@ -83,6 +86,38 @@ func remoteRelease(repo, tag string) (*releaseState, error) {
 		return nil, errors.New("invalid release state")
 	}
 	return &releaseState{Draft: *response.Draft, Prerelease: *response.Prerelease}, nil
+}
+
+func findDraftRelease(repo, tag string) (*releaseState, error) {
+	var found *releaseState
+	for page := 1; ; page++ {
+		body, _, err := api(fmt.Sprintf("repos/%s/releases?per_page=100&page=%d", repo, page), false)
+		if err != nil {
+			return nil, err
+		}
+		var releases []struct {
+			Tag        *string `json:"tag_name"`
+			Draft      *bool   `json:"draft"`
+			Prerelease *bool   `json:"prerelease"`
+		}
+		if err := json.Unmarshal(body, &releases); err != nil || releases == nil {
+			return nil, errors.New("invalid releases response")
+		}
+		for _, release := range releases {
+			if release.Tag == nil || release.Draft == nil || release.Prerelease == nil {
+				return nil, errors.New("invalid release state")
+			}
+			if *release.Tag == tag {
+				if found != nil {
+					return nil, errors.New("duplicate release tag")
+				}
+				found = &releaseState{Draft: *release.Draft, Prerelease: *release.Prerelease}
+			}
+		}
+		if len(releases) < 100 {
+			return found, nil
+		}
+	}
 }
 
 func remoteTag(repo, tag string) (string, error) {
