@@ -55,8 +55,25 @@ func TestProxyChild(t *testing.T) {
 		return
 	}
 	server := mcp.NewServer(&mcp.Implementation{Name: "synthetic-upstream", Version: "test"}, &mcp.ServerOptions{
-		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
+		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{ListChanged: true}},
 	})
+	// This fixture verifies that the proxy uses the supported legacy handshake.
+	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, request mcp.Request) (mcp.Result, error) {
+			if method == "server/discover" || method == "subscriptions/listen" {
+				os.Exit(1)
+			}
+			return next(ctx, method, request)
+		}
+	})
+	if slices.Contains(os.Args, "change-catalog") {
+		mcp.AddTool(server, &mcp.Tool{Name: "change_catalog"}, func(context.Context, *mcp.CallToolRequest, proxyEmptyInput) (*mcp.CallToolResult, proxyValueOutput, error) {
+			mcp.AddTool(server, &mcp.Tool{Name: "new_tool"}, func(context.Context, *mcp.CallToolRequest, proxyEmptyInput) (*mcp.CallToolResult, proxyValueOutput, error) {
+				return nil, proxyValueOutput{Value: "synthetic"}, nil
+			})
+			return nil, proxyValueOutput{Value: "changed"}, nil
+		})
+	}
 	mcp.AddTool(server, &mcp.Tool{Name: "echo"}, func(_ context.Context, _ *mcp.CallToolRequest, input proxyEchoInput) (*mcp.CallToolResult, proxyEchoOutput, error) {
 		proxyTestEchoCalls.Add(1)
 		return nil, proxyEchoOutput{Value: input.Value}, nil
@@ -120,6 +137,43 @@ func TestProxyChild(t *testing.T) {
 	fmt.Fprintln(os.Stderr, "SYNTHETIC_CHILD_STDERR_MARKER")
 	_ = server.Run(context.Background(), &mcp.StdioTransport{})
 	os.Exit(0)
+}
+
+func TestStdioCatalogChangeClosesSession(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, _, closeProxy := startProxyWithExpectedError(t, Options{
+		Command: []string{executable, "-test.run=^TestProxyChild$", "--", "proxy-child", "change-catalog"},
+		HostEnv: []string{"PATH=/usr/bin:/bin"},
+	}, ErrUpstream)
+	defer closeProxy()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, _ = session.CallTool(ctx, &mcp.CallToolParams{Name: "change_catalog", Arguments: map[string]any{}})
+	for ctx.Err() == nil {
+		if _, err := session.ListTools(ctx, nil); err != nil {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("catalog change did not close the session")
+}
+
+func TestUpstreamSubscriptionAcknowledgementFailsClosed(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var failure atomic.Uint32
+	called := false
+	handler := upstreamMiddleware(auditLog{}, &failure, cancel)(func(context.Context, string, mcp.Request) (mcp.Result, error) {
+		called = true
+		return nil, nil
+	})
+	_, err := handler(ctx, "notifications/subscriptions/acknowledged", nil)
+	if err != nil || called || failure.Load() != failureUpstreamUnsupportedMessage || ctx.Err() == nil {
+		t.Fatal("unsolicited subscription acknowledgement did not fail closed")
+	}
 }
 
 func TestRunStdioFiltersAndSanitizes(t *testing.T) {

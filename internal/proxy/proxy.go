@@ -180,7 +180,9 @@ func Run(ctx context.Context, options Options) error {
 		WriteDepth: config.transport.ReadDepth,
 	}
 	var upstream mcp.Transport
-	var sessionOptions *mcp.ClientSessionOptions
+	// The bounded transports support the legacy request and notification flow.
+	// Do not let SDK defaults opt into discovery and subscription streams.
+	sessionOptions := &mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"}
 	var failure atomic.Uint32
 	if options.URL != "" {
 		bearer, err := transport.BearerFromEnvironment(options.AuthEnv, options.HostEnv)
@@ -202,8 +204,6 @@ func Run(ctx context.Context, options Options) error {
 				cancel()
 			},
 		}
-		// Avoid automatic protocol discovery and subscription requests.
-		sessionOptions = &mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"}
 	} else {
 		upstream = &transport.Command{
 			Lifetime: lifetime,
@@ -250,14 +250,12 @@ func Run(ctx context.Context, options Options) error {
 	}
 	audit.event("started", "", "")
 	defer audit.stop()
-	if options.URL != "" {
-		result := upstreamSession.InitializeResult()
-		if result == nil || result.ProtocolVersion < "2025-03-26" || result.ProtocolVersion > "2025-11-25" ||
-			(result.Capabilities != nil && result.Capabilities.Tools != nil && result.Capabilities.Tools.ListChanged) {
-			_ = upstreamSession.Close()
-			audit.event("upstream_error", "unsupported_capabilities", "")
-			return ErrUpstream
-		}
+	result := upstreamSession.InitializeResult()
+	if result == nil || result.ProtocolVersion < "2025-03-26" || result.ProtocolVersion > "2025-11-25" ||
+		(options.URL != "" && result.Capabilities != nil && result.Capabilities.Tools != nil && result.Capabilities.Tools.ListChanged) {
+		_ = upstreamSession.Close()
+		audit.event("upstream_error", "unsupported_capabilities", "")
+		return ErrUpstream
 	}
 
 	return serve(ctx, lifetime, cancel, options, config, audit, upstreamSession, &failure)
