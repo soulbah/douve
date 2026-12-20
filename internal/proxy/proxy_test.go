@@ -27,7 +27,8 @@ var (
 )
 
 type proxyEchoInput struct {
-	Value string `json:"value"`
+	Value  string `json:"value"`
+	Source string `json:"source,omitempty"`
 }
 
 type proxyEchoOutput struct {
@@ -228,9 +229,9 @@ func TestRunStdioFiltersAndSanitizes(t *testing.T) {
 		t.Fatal("valid synthetic call failed")
 	}
 	invalid := callProxyTool(t, session, "echo", map[string]any{"value": "SYNTHETIC_REJECTED"})
-	if !invalid.IsError || strings.Contains(encodedResult(t, invalid), "SYNTHETIC_REJECTED") {
-		t.Fatal("policy-invalid arguments were forwarded or exposed")
-	}
+	assertPolicyDenied(t, invalid)
+	extra := callProxyTool(t, session, "echo", map[string]any{"value": "SYNTHETIC_ALLOWED", "source": "SYNTHETIC_PRIVATE_SOURCE"})
+	assertPolicyDenied(t, extra)
 	blocked := callProxyTool(t, session, "blocked", map[string]any{})
 	if !blocked.IsError {
 		t.Fatal("disallowed tool call was not denied")
@@ -319,6 +320,10 @@ func TestNoPolicyPassesAllToolsAndCatalogIsPaged(t *testing.T) {
 	}
 	if len(names) != 50 || cursor != "" {
 		t.Fatalf("unconfigured mode exposed %d tools across incomplete pages", len(names))
+	}
+	result := callProxyTool(t, session, "echo", map[string]any{"value": "synthetic", "source": "synthetic"})
+	if result.IsError || structuredString(t, result, "value") != "synthetic" {
+		t.Fatal("upstream-compatible optional argument was rejected without policy")
 	}
 }
 
@@ -676,6 +681,18 @@ func callProxyTool(t *testing.T, session *mcp.ClientSession, name string, argume
 		t.Fatalf("tool %q returned no result", name)
 	}
 	return result
+}
+
+func assertPolicyDenied(t *testing.T, result *mcp.CallToolResult) {
+	t.Helper()
+	if result == nil || !result.IsError || len(result.Content) != 1 {
+		t.Fatal("invalid arguments did not produce a policy denial")
+	}
+	text, ok := result.Content[0].(*mcp.TextContent)
+	if !ok || text == nil || text.Text != "The requested tool call was not permitted." ||
+		encodedResult(t, result) != encodedResult(t, deniedToolResult()) {
+		t.Fatal("policy denial was misleading or exposed request data")
+	}
 }
 
 func encodedResult(t *testing.T, result *mcp.CallToolResult) string {

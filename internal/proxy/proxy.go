@@ -544,7 +544,7 @@ func toolHandler(
 		raw = bytes.Clone(raw)
 		if err := engine.ValidateCall(name, raw); err != nil {
 			audit.event("tool_denied", "invalid_arguments", name, time.Since(started))
-			return sanitize.SafeToolErrorResult(), nil
+			return deniedToolResult(), nil
 		}
 
 		audit.event("tool_allowed", "", name, time.Since(started))

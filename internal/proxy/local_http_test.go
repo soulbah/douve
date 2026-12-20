@@ -208,9 +208,14 @@ func TestLocalHTTPStdioUpstreamPolicyAndBoundary(t *testing.T) {
 	if echo.IsError || structuredString(t, echo, "value") != "SYNTHETIC_ALLOWED" {
 		t.Fatal("local tool call failed")
 	}
-	if !callProxyTool(t, session, "blocked", map[string]any{}).IsError ||
-		!callProxyTool(t, session, "echo", map[string]any{"value": "SYNTHETIC_REJECTED"}).IsError {
+	if !callProxyTool(t, session, "blocked", map[string]any{}).IsError {
 		t.Fatal("local HTTP bypassed policy")
+	}
+	assertPolicyDenied(t, callProxyTool(t, session, "echo", map[string]any{"value": "SYNTHETIC_REJECTED"}))
+	assertPolicyDenied(t, callProxyTool(t, session, "echo", map[string]any{"value": "SYNTHETIC_ALLOWED", "source": "SYNTHETIC_PRIVATE_SOURCE"}))
+	counter := callProxyTool(t, session, "counter", map[string]any{})
+	if structuredString(t, counter, "echo_calls") != "1" {
+		t.Fatal("local HTTP forwarded a policy-denied call")
 	}
 	protected := callProxyTool(t, session, "protected", map[string]any{})
 	if protected.IsError || structuredString(t, protected, "password") != "[MASKED]" ||
