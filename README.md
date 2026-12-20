@@ -52,6 +52,11 @@ To run the same server through Douve, use:
 
 Reconnect your client. By default, all discovered tools remain available and Douve filters their responses.
 
+Douve requests MCP protocol version `2025-11-25` from the upstream server and
+accepts negotiated versions from `2025-03-26` through `2025-11-25`. A stdio
+server can advertise tool catalog changes; Douve closes the session if its
+catalog changes, so reconnect to refresh it.
+
 ## Investigate a pending refund
 
 Your agent needs to read payment logs, but it shouldn’t be able to issue refunds. In `policy.yaml`, allow only the server’s log tool and mask the customer’s email and IP address:
