@@ -5,6 +5,19 @@ import (
 	"testing"
 )
 
+func TestValidScopedSubject(t *testing.T) {
+	for _, subject := range []string{"fix(proxy): reject invalid responses", "docs(ci): add guidance (#123)", "chore(deps-dev): update dependency", "fix(x): x"} {
+		if !validScopedSubject(subject) {
+			t.Errorf("rejected valid subject %q", subject)
+		}
+	}
+	for _, subject := range []string{"", "fix: missing scope", "fix(): empty scope", "Fix(proxy): uppercase", "fix(proxy): ", "fix(proxy): trailing ", "fix(proxy): first\nsecond", "fix(proxy): tab\ttext", "fix(proxy)!: unsupported"} {
+		if validScopedSubject(subject) {
+			t.Errorf("accepted invalid subject %q", subject)
+		}
+	}
+}
+
 func TestReleaseNotes(t *testing.T) {
 	commits := []commit{
 		{message: "feat(cli): add option"},
