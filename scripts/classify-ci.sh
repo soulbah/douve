@@ -14,7 +14,7 @@ while IFS= read -r -d '' path; do
     install.sh) unix=true; pages=true ;;
     install.ps1) windows=true; pages=true ;;
     .github/workflows/ci.yml) full=true; pages=true ;;
-    README.md|CONTRIBUTING.md|SECURITY.md|docs/*.md|docs/assets/douve-sequence.svg|examples/README.md) ;;
+    AGENTS.md|README.md|CONTRIBUTING.md|SECURITY.md|docs/*.md|docs/assets/douve-sequence.svg|examples/README.md) ;;
     *) full=true ;;
   esac
 done

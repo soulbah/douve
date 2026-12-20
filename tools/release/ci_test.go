@@ -13,6 +13,7 @@ func TestCIChangeClassification(t *testing.T) {
 		name, input, want string
 	}{
 		{"readme", "README.md\x00", "full=false\nunix=false\nwindows=false\npages=false\n"},
+		{"agent guidance", "AGENTS.md\x00", "full=false\nunix=false\nwindows=false\npages=false\n"},
 		{"readme and diagram", "README.md\x00docs/assets/douve-sequence.svg\x00", "full=false\nunix=false\nwindows=false\npages=false\n"},
 		{"diagram with goreleaser", "docs/assets/douve-sequence.svg\x00.goreleaser.yaml\x00", "full=true\nunix=false\nwindows=false\npages=false\n"},
 		{"diagram with archive test", "docs/assets/douve-sequence.svg\x00tools/release/docs_test.go\x00", "full=true\nunix=false\nwindows=false\npages=false\n"},

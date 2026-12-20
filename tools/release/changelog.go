@@ -4,12 +4,18 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 var (
 	conventionalSubject = regexp.MustCompile(`^([a-z]+)(\([^)]+\))?(!)?: (.+)$`)
 	breakingFooter      = regexp.MustCompile(`(?m)^BREAKING[ -]CHANGE: +(.+)$`)
+	scopedSubject       = regexp.MustCompile(`^[a-z]+\([a-z0-9][a-z0-9-]*\): [^[:space:][:cntrl:]](.*[^[:space:][:cntrl:]])?$`)
 )
+
+func validScopedSubject(subject string) bool {
+	return !strings.ContainsFunc(subject, unicode.IsControl) && scopedSubject.MatchString(subject)
+}
 
 type commit struct {
 	hash    string

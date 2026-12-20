@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, edited]
 
 permissions:
   contents: read
@@ -26,6 +27,8 @@ jobs:
         with:
           go-version: '1.27.5'
           cache: false
+      - name: Validate squash subject
+        run: DOUVE_SUBJECT="$(git log -1 --format=%s)" go run ./tools/release check-title
       - id: plan
         run: go run ./tools/release plan "$RUNNER_TEMP/scope-release-notes.md"
         env:
@@ -88,6 +91,21 @@ jobs:
         with:
           go-version: '1.27.5'
           cache: false
+      - name: Validate pull request title and commit subjects
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          go run ./tools/release check-title
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git log --format=%s "$BASE_SHA..$HEAD_SHA" > "$RUNNER_TEMP/commit-subjects"
+          test -s "$RUNNER_TEMP/commit-subjects"
+          while IFS= read -r subject; do
+            DOUVE_SUBJECT="$subject" go run ./tools/release check-title
+          done < "$RUNNER_TEMP/commit-subjects"
+        env:
+          DOUVE_SUBJECT: ${{ github.event.pull_request.title }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       - run: go run ./tools/release check-publication
       - if: needs.changes.outputs.full != 'true' && needs.release-plan.outputs.pending != 'true'
         run: go test ./tools/release -run '^TestArchiveDocumentationLinks$'

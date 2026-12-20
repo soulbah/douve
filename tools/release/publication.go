@@ -14,6 +14,9 @@ import (
 var internalName = regexp.MustCompile(`(?i)^(plans?|notes?|reports?|roadmap|todo|progress|tracking)([._-].*)?$`)
 
 func internalPath(name string) bool {
+	if name == "AGENTS.md" {
+		return false
+	}
 	lower := strings.ToLower(name)
 	switch lower {
 	case "agents.md", "claude.md", ".github/copilot-instructions.md", "docs/development.md", "examples/docker-sandboxes.md":

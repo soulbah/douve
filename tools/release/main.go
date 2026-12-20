@@ -17,6 +17,10 @@ func main() {
 		}
 	case len(os.Args) == 2 && os.Args[1] == "check-publication":
 		err = checkPublication()
+	case len(os.Args) == 2 && os.Args[1] == "check-title":
+		if !validScopedSubject(os.Getenv("DOUVE_SUBJECT")) {
+			err = fmt.Errorf("title must use type(scope): subject")
+		}
 	case len(os.Args) == 2 && os.Args[1] == "preview":
 		err = preview()
 	case len(os.Args) == 3 && os.Args[1] == "plan":
