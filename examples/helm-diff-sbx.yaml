@@ -1,0 +1,10 @@
+version: 1
+tools:
+  allow: [helm_diff]
+  constraints:
+    helm_diff:
+      type: object
+      properties:
+        target: {type: string, const: synthetic}
+      required: [target]
+      additionalProperties: false
