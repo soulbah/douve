@@ -74,6 +74,7 @@ func TestProfileAllowlists(t *testing.T) {
 		{"github-actions-read-only.yaml", []string{"actions_list", "actions_get"}},
 		{"testdata/github-job-logs-opt-in.yaml", []string{"get_job_logs"}},
 		{"helm-diff.yaml", []string{"helm_diff"}},
+		{"helm-diff-sbx.yaml", []string{"helm_diff"}},
 	}
 	for _, profile := range profiles {
 		t.Run(profile.file, func(t *testing.T) {
@@ -157,6 +158,14 @@ func TestProfileCalls(t *testing.T) {
 		{"helm-diff.yaml", "helm_diff", "other target", `{"target":"other","commit":"0123456789abcdef0123456789abcdef01234567"}`, false},
 		{"helm-diff.yaml", "helm_diff", "bad commit", `{"target":"example-staging","commit":"0123"}`, false},
 		{"helm-diff.yaml", "helm_diff", "extra flag", `{"target":"example-staging","commit":"0123456789abcdef0123456789abcdef01234567","flags":["--show-secrets"]}`, false},
+		{"helm-diff-sbx.yaml", "helm_diff", "synthetic target", `{"target":"synthetic"}`, true},
+		{"helm-diff-sbx.yaml", "helm_diff", "other target", `{"target":"other"}`, false},
+		{"helm-diff-sbx.yaml", "helm_diff", "missing target", `{}`, false},
+		{"helm-diff-sbx.yaml", "helm_diff", "wrong type", `{"target":123}`, false},
+		{"helm-diff-sbx.yaml", "helm_diff", "local source", `{"target":"synthetic","source":"local"}`, false},
+		{"helm-diff-sbx.yaml", "helm_diff", "git source", `{"target":"synthetic","source":"git"}`, false},
+		{"helm-diff-sbx.yaml", "helm_diff", "extra commit", `{"target":"synthetic","commit":"0123456789abcdef0123456789abcdef01234567"}`, false},
+		{"helm-diff-sbx.yaml", "helm_diff", "duplicate target", `{"target":"synthetic","target":"other"}`, false},
 	}
 	engines := map[string]*policy.Engine{}
 	for _, tc := range cases {
@@ -171,6 +180,16 @@ func TestProfileCalls(t *testing.T) {
 				t.Fatalf("allow=%v, error=%v", tc.allow, err)
 			}
 		})
+	}
+}
+
+func TestHelmDiffSandboxEnvironment(t *testing.T) {
+	config, _ := loadProfile(t, "helm-diff-sbx.yaml")
+	env, err := config.Environment([]string{
+		"PATH=/synthetic/bin", "KUBECONFIG=synthetic-value", "SYNTHETIC_PRIVATE=synthetic-value",
+	})
+	if err != nil || !slices.Equal(env, []string{"PATH=/synthetic/bin"}) {
+		t.Fatal("sandbox policy added environment passthrough")
 	}
 }
 

@@ -8,6 +8,19 @@
 | Start a validation run | [GitHub Actions with dispatch](github-actions-dispatch.yaml) | Also trigger `validation.yml` on `main` for the specified staging target. |
 | Look up a customer | [Privacy](privacy.yaml) | Keep selected fields, mask email, and replace the customer ID with a stable pseudonym. [Set the key first](../docs/privacy.md). |
 | Compare a chart | [Helm Diff](helm-diff.yaml) | Request a diff for one target and commit through a separate server that provides `helm_diff`. |
+| Compare synthetic charts | [Helm Diff sandbox](helm-diff-sbx.yaml) | Permit only `helm_diff` with `{"target":"synthetic"}`. |
+
+## Use the synthetic sandbox policy
+
+Check the policy, then start a separately configured Helm Diff MCP server:
+
+```sh
+douve check examples/helm-diff-sbx.yaml
+douve --config examples/helm-diff-sbx.yaml -- /path/to/helm-diff-mcp -config /path/to/server.yaml
+```
+
+The policy adds no environment passthrough; Douve still supplies its default
+minimal environment. It does not configure or isolate the server or sandbox.
 
 ## Limit a log request
 
